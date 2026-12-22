@@ -13,49 +13,49 @@ const _q = new THREE.Quaternion(), _m3 = new THREE.Matrix3();
 // Auta: dims = rozměry (m), look = vzhled a polep modelu
 export const CARS = {
   kapka: {
-    name: 'Kapka 1.2', desc: 'Malý městský hatchback s předním pohonem. Pomalý rozjezd, ale v zatáčkách drží jako přibitý.',
+    name: 'Fabie 1.2 HTP', desc: 'Malý městský hatchback s předním pohonem. Pomalý rozjezd, ale v zatáčkách drží jako přibitý.',
     mass: 900, torque: 138, redline: 6800, drive: 'fwd', grip: 1.55, gears: [3.4, 2.05, 1.42, 1.12, 1.0], final: 4.8,
     steer: 0.72, brake: 9500, downforce: 0.6, drag: 0.5, assist: 12, stats: { speed: 1, accel: 1, grip: 5 },
     dims: { len: 3.8, width: 1.72, height: 1.5, wheelR: 0.31, wb: 2.4, track: 0.75, clear: 0.17 },
-    look: { style: 'hatch', base: 0x39b5c8, accent: 0xffffff, accent2: 0xff7a3d, livery: 'dots', number: '12' },
+    look: { style: 'hatch', base: 0x2d86a8, accent: 0xffffff, accent2: 0xff7a3d, livery: 'dots', number: '12' },
   },
   buvol: {
-    name: 'Buvol 4×4', desc: 'Hranatý terénní džíp s velkými koly. Pomalý a neohrabaný, ale mimo silnici nemá konkurenci.',
+    name: 'Defendor 4×4', desc: 'Hranatý terénní džíp s velkými koly. Pomalý a neohrabaný, ale mimo silnici nemá konkurenci.',
     mass: 1850, torque: 480, redline: 5400, drive: 'awd', grip: 1.14, offroad: true, gears: [3.8, 2.3, 1.6, 1.25, 1.1], final: 4.6,
     steer: 0.58, brake: 13500, downforce: 0.4, drag: 0.6, assist: 11, stats: { speed: 2, accel: 2, grip: 3 },
     dims: { len: 4.35, width: 1.94, height: 1.92, wheelR: 0.43, wb: 2.5, track: 0.8, clear: 0.38, rest: 0.46, sag: 0.12 },
     look: { style: 'jeep', base: 0x5d6b35, accent: 0x1b1b1b, accent2: 0xe9dcb4, livery: 'plain', number: '' },
   },
   rally: {
-    name: 'Horizont R4', desc: 'Rallyový speciál s pohonem 4×4. Drží jako přilepený, ale nejede tak rychle.',
-    mass: 1180, torque: 380, redline: 7600, drive: 'awd', grip: 1.42, offroad: 0.8, gears: [3.4, 2.4, 1.8, 1.4, 1.12, 0.95], final: 3.9,
+    name: 'Impresa WRC', desc: 'Rallyový speciál s pohonem 4×4. Drží jako přilepený, ale nejede tak rychle.',
+    mass: 1180, torque: 380, redline: 7600, drive: 'awd', grip: 1.42, offroad: 0.88, gears: [3.4, 2.4, 1.8, 1.4, 1.12, 0.95], final: 3.9,
     steer: 0.62, brake: 11500, downforce: 1.2, assist: 10, stats: { speed: 3, accel: 4, grip: 5 },
     dims: { len: 4.1, width: 1.84, height: 1.42, wheelR: 0.33, wb: 2.55, track: 0.8, clear: 0.2 },
     look: { style: 'rally', base: 0xf4f4f4, accent: 0x1f6fd8, accent2: 0xe63128, livery: 'rally', number: '4' },
   },
   gt: {
-    name: 'Vektor GT3', desc: 'Závodní speciál kategorie GT3 s velkým křídlem a spoilerem. Vyvážený, rychlý a hravý.',
+    name: 'Karera GT3', desc: 'Závodní speciál kategorie GT3 s velkým křídlem a spoilerem. Vyvážený, rychlý a hravý.',
     mass: 1250, torque: 430, redline: 7400, drive: 'rwd', grip: 1.34, gears: [3.3, 2.25, 1.68, 1.32, 1.08, 0.9], final: 3.6,
     steer: 0.58, brake: 12500, downforce: 2.3, stats: { speed: 4, accel: 4, grip: 4 },
     dims: { len: 4.55, width: 1.98, height: 1.2, wheelR: 0.35, wb: 2.68, track: 0.84, clear: 0.12 },
     look: { style: 'gt3', base: 0xd81f26, accent: 0x151515, accent2: 0xffffff, livery: 'stripes', number: '7' },
   },
   muscle: {
-    name: 'Bizon V8', desc: 'Těžký americký kus s obrovským výkonem. Na rovinkách neporazitelný, v zatáčkách hodně smyku.',
+    name: 'Mustank V8', desc: 'Těžký americký kus s obrovským výkonem. Na rovinkách neporazitelný, v zatáčkách hodně smyku.',
     mass: 1500, torque: 640, redline: 6600, drive: 'rwd', grip: 1.22, gears: [2.9, 1.95, 1.45, 1.15, 0.92, 0.78], final: 3.5,
     steer: 0.54, brake: 12500, downforce: 1.2, assist: 6, stats: { speed: 5, accel: 5, grip: 2 },
     dims: { len: 4.8, width: 1.94, height: 1.32, wheelR: 0.35, wb: 2.8, track: 0.84, clear: 0.15 },
     look: { style: 'muscle', base: 0xf0b21c, accent: 0x111111, accent2: 0xd83a1a, livery: 'flames', number: '69' },
   },
   blesk: {
-    name: 'Blesk X1', desc: 'Hypersport s velkým výkonem a přítlakem. Rychlý, ale na formuli nestačí – a chce citlivou nohu.',
+    name: 'Čiron X', desc: 'Hypersport s velkým výkonem a přítlakem. Rychlý, ale na formuli nestačí – a chce citlivou nohu.',
     mass: 1320, torque: 400, redline: 8200, drive: 'awd', grip: 1.3, gears: [3.5, 2.4, 1.8, 1.42, 1.17, 1.0, 0.88], final: 3.6,   // 7 stupňů, jednička do ~80 km/h
     steer: 0.55, brake: 14500, downforce: 3.2, stats: { speed: 4, accel: 4, grip: 4 },
     dims: { len: 4.55, width: 2.0, height: 1.12, wheelR: 0.35, wb: 2.7, track: 0.86, clear: 0.12 },
     look: { style: 'hyper', base: 0x7a2cff, accent: 0x111111, accent2: 0x39ffcf, livery: 'hyper', number: '1' },
   },
   formule: {
-    name: 'Šíp F1', desc: 'Formule s otevřenými koly. Obrovský přítlak, brzdy a přilnavost – ale na hrbolech a trávě je nervózní.',
+    name: 'Ferrino F1', desc: 'Formule s otevřenými koly. Obrovský přítlak, brzdy a přilnavost – ale na hrbolech a trávě je nervózní.',
     mass: 760, torque: 420, redline: 12000, drive: 'rwd', grip: 1.62, gears: [3.0, 2.3, 1.85, 1.55, 1.32, 1.14, 1.0], final: 4.4,
     steer: 0.5, brake: 17000, downforce: 4.6, drag: 0.52, assist: 10, stats: { speed: 5, accel: 5, grip: 5 },
     dims: { len: 5.2, width: 1.96, height: 0.98, wheelR: 0.34, wb: 3.3, track: 0.8, clear: 0.06, rest: 0.24, sag: 0.05, com: 0.32, hullMin: 0.16, endLift: 0.38 },
@@ -240,7 +240,7 @@ export class Vehicle {
       w.comp = REST + WHEEL_R - hit.dist;
       w.point.copy(hit.point); w.normal.copy(hit.normal);
       // tráva: silniční auta kloužou, terénní méně; šotolina (štěrková silnice) je něco mezi
-      surfaceGrip.push(hit.ground ? (s.offroad ? (s.offroad === true ? 0.98 : s.offroad) : 0.62)
+      surfaceGrip.push(hit.ground ? (s.offroad ? (s.offroad === true ? 0.98 : s.offroad) : 0.75)
         : hit.surf === 'gravel' ? (s.offroad ? 0.95 : 0.74) : hit.surf === 'oil' ? 0.28 : 1);
     }
     // stabilizátory (rozdíl stlačení na nápravě)
@@ -253,6 +253,9 @@ export class Vehicle {
     const k = this.m * G / 4 / D.sag;  // statické stlačení
     const c = 2 * Math.sqrt(k * this.m / 4) * 0.55;
     let gi = 0;
+    // smyk od brzd (kvílení, kouř, stopy) až při delším prudkém brzdění: do 0,5 s nic, plně po 1,1 s; krátké přibrzdění je tiché
+    this.brakeT = brake > 0.3 && this.speed > 4 ? Math.min(1.5, (this.brakeT || 0) + dt) : Math.max(0, (this.brakeT || 0) - dt * 4);
+    const brakeSkid = THREE.MathUtils.smoothstep(this.brakeT, 0.5, 1.1);
     this.skid = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
@@ -290,7 +293,7 @@ export class Vehicle {
       const absL = Math.abs(vLong);
       const alpha = Math.atan2(vLat, absL + 1.5);
       w.alpha = absL > 3 ? Math.abs(alpha) : 0;
-      const peak = Math.sin(1.75 * Math.atan(9 * alpha));   // "Pacejka-lite"
+      const peak = Math.sin(1.55 * Math.atan(10 * alpha));   // "Pacejka-lite"; i ve velkém skluzu drží aspoň 2/3 síly
       let fy = -maxF * peak * (hand ? 0.45 : 1);
       if (absL < 4) {
         const visc = -vLat * this.m * 0.25 * 12;
@@ -300,10 +303,20 @@ export class Vehicle {
       // kruh tření
       const tot = Math.hypot(fx, fy);
       let slip = 0;
-      if (tot > maxF) {
-        const sc = maxF / tot; fx *= sc; fy *= sc;
+      if (maxF < 1) fx = fy = 0;   // odlehčené kolo
+      else if (tot > maxF) {
         slip = Math.min(1, (tot - maxF) / maxF);
+        if (hand) { const sc = maxF / tot; fx *= sc; fy *= sc; }
+        else {
+          // ABS / kontrola trakce: přednost má boční síla, na brzdu a plyn zbude zbytek přilnavosti (aspoň daný podíl).
+          // Bez toho by zablokovaná nebo protáčející se kola skoro nezatáčela – hlavně na trávě.
+          const lim = maxF * Math.max(w.front ? 0.35 : brake > 0.05 ? 0.45 : 0.6, Math.sqrt(Math.max(0, 1 - (fy / maxF) ** 2)));
+          fx = THREE.MathUtils.clamp(fx, -lim, lim);
+          const lat = Math.sqrt(Math.max(0, maxF * maxF - fx * fx));
+          fy = THREE.MathUtils.clamp(fy, -lat, lat);
+        }
       }
+      if (brake > 0.05 && !hand) slip *= brakeSkid;
       w.slip = Math.max(slip, Math.min(1, Math.abs(alpha) * 3.2 - 0.5)) * (absL > 3 || Math.abs(vLat) > 2 ? 1 : 0);
       if (hand && absL > 3) w.slip = Math.max(w.slip, 0.7);
       if (w.slip > this.skid) this.skid = w.slip;

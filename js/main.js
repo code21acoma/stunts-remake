@@ -1,15 +1,17 @@
 // Hlavní smyčka: menu, závod (fyzika s pevným krokem), kamery, HUD, duch, záznam a jeho přehrávání.
 import * as THREE from 'three';
-import { World } from './world.js';
+import { World, QUALITY } from './world.js';
 import { Track, drawTrackMap, pathWorld } from './track.js';
 import { BUILTIN } from './tracks.js';
 import { Vehicle, CARS } from './physics.js';
-import { buildCarModel, carThumbnail, buildCockpit } from './car.js';
+import { buildCarModel, carThumbnail } from './car.js';
+import { buildCockpit } from './cockpit.js';
 import { Audio } from './audio.js';
 import { Editor } from './editor.js';
 import { Store } from './store.js';
 import { T, GRID, LOOPS } from './defs.js';
 import { Autopilot } from './ai.js';
+import { Net, netError } from './net.js';
 
 const $ = id => document.getElementById(id);
 const STEP = 1 / 240;
@@ -25,7 +27,7 @@ settings.colors ||= {};
 settings.music ??= true;
 // hudba: vlastní retro skladba (audio.js) – hraje jen v menu (hlavní menu, výběr auta a trati, nápověda),
 // v závodě, editoru ani záznamu ne. Spustí se po první akci uživatele (prohlížeč jinak zvuk nepovolí).
-const MUSIC_MODES = ['menu', 'select', 'help'];
+const MUSIC_MODES = ['menu', 'select', 'help', 'net'];
 function syncMusic() {
   if (!audio.ctx) return;
   const want = settings.music && MUSIC_MODES.includes(mode);
@@ -67,7 +69,7 @@ const RIVAL_LEVEL = [
   { pace: -0.06, corner: 1.1, brake: 1.15, line: true, grip: 1.12 },  // Těžcí
   { pace: -0.14, corner: 1.22, brake: 1.25, line: true, grip: 1.2 },  // Mistři
 ];
-// těžký terénní Buvol se při větší odvaze převrací
+// těžký terénní Defendor se při větší odvaze převrací
 const CORNER_MAX = { buvol: 0.9 };
 const oppLevel = v => (v === true ? 2 : v | 0);
 const RIVAL_COLORS = [0x2f9e3a, 0xf0c21c, 0xff7a1c, 0xf2f2f2, 0x1a1a1a, 0x7a2cff, 0x39b5c8, 0xff5fa8, 0xa9b0b8, 0x8b5a2b];
@@ -129,7 +131,7 @@ window.addEventListener('keydown', e => {
     else if (e.code === 'KeyR' && !raceOver() && !P1.done) respawn(P1);
     else if (R.duel && e.code === 'ShiftRight') P2.camMode = (P2.camMode + 1) % CAMS.length;
     else if (R.duel && (e.code === 'Enter' || e.code === 'NumpadEnter') && !raceOver() && !P2.done) respawn(P2);
-    else if (e.code === 'F8' && R.closed && !R.duel) { R.ai = R.ai ? null : new Autopilot(R.track); R.ai?.reset(R.car.pos); if (R.ai) R.aiUsed = true; toast(R.ai ? 'Autopilot zapnut (F8)' : 'Autopilot vypnut'); }
+    else if (e.code === 'F8' && R.closed && !R.duel && !R.net) { R.ai = R.ai ? null : new Autopilot(R.track); R.ai?.reset(R.car.pos); if (R.ai) R.aiUsed = true; toast(R.ai ? 'Autopilot zapnut (F8)' : 'Autopilot vypnut'); }
   } else if (mode === 'replay' && RP) {
     if (e.code === 'Space') RP.playing = !RP.playing, syncReplayUI();
     else if (e.code === 'KeyC') cycleReplayCam();
@@ -148,7 +150,7 @@ document.querySelectorAll('#touch button').forEach(b => {
   b.addEventListener('pointercancel', up);
   b.addEventListener('pointerleave', up);
 });
-window.addEventListener('blur', () => { keys.clear(); if (mode === 'race' && R && !R.paused && !raceOver()) togglePause(); });
+window.addEventListener('blur', () => { keys.clear(); if (mode === 'race' && R && !R.paused && !R.netMenu && !raceOver()) togglePause(); });
 
 // who: -1 = sólo (WASD i šipky), 0 = hráč 1 (WASD, mezerník), 1 = hráč 2 (šipky, pravý Ctrl)
 function readInput(who = -1) {
@@ -302,6 +304,7 @@ let demo = null;   // ukázková jízda autopilota v menu
 function ensureBackdrop() {
   if (!backdrop) backdrop = new Track(clone(BUILTIN.find(t => t.id === 'kaskader')), world.M);
   world.scene.add(backdrop.group);
+  world.setGrassMask(backdrop.group); world.blur = 0;
   if (!demo) {
     demo = { ai: new Autopilot(backdrop), cams: makeTvCams(backdrop), stuck: 0, acc: 0, n: 2 };
     demoReset();
@@ -340,10 +343,11 @@ function updateDemo(dt) {
   model.update(car);
   effects(dt, car, car.wheels);
   updateCamera(dt, car.pos, car.quat, 'tv', demo.cams, car.speed);
-  world.focusShadow(car.pos);
+  world.focusShadow(car.pos, world.camera);
 }
 
 function showMenu() {
+  leaveNet();
   cleanupReplay();
   cleanupRace();
   if (editor.active) editor.close();
@@ -369,6 +373,7 @@ document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
   const g = b.dataset.go;
   if (g === 'select') { duel = false; openSelect(); }
   else if (g === 'duel') { duel = true; openSelect('car', 0); }
+  else if (g === 'net') openNet();
   else if (g === 'editor') openEditor();
   else if (g === 'help') { prevScreen = mode === 'menu' ? 'menu' : prevScreen; mode = 'help'; show('help'); }
   else if (g === 'menu') showMenu();
@@ -505,6 +510,7 @@ $('startBtn').onclick = () => { audio.init(); startSelected(); };
 function openEditor() {
   cleanupRace();
   hideBackdrop();
+  world.setGrassMask(null); world.blur = 0;
   mode = 'editor';
   show(null);
   $('hud').classList.add('hidden');
@@ -535,13 +541,20 @@ function startRace(data, opts = {}) {
 
   const track = new Track(data, world.M);
   world.scene.add(track.group);
-  const isDuel = !!opts.duel;
-  // hráči: sólo = jeden (auto a barva z nastavení), hra pro dva = červený a modrý
-  const ids = isDuel ? opts.cars : [opts.car || settings.car];
-  const pColors = ids.map((id, i) => isDuel ? P_COLORS[i] : settings.colors[id] ?? CARS[id].look.base);
+  world.setGrassMask(track.group);
+  const isDuel = !!opts.duel, N = opts.net;
+  // hráči: sólo = jeden (auto a barva z nastavení), hra pro dva = červený a modrý,
+  // hra po síti = místní hráč (R.players) + auta ostatních podle sítě (R.remotes); barva podle místa v místnosti
+  const humans = N ? [...N.players].sort((a, b) => a.slot - b.slot) : null;
+  const ids = isDuel ? opts.cars : N ? [humans.find(p => p.slot === N.slot).car] : [opts.car || settings.car];
+  const others = N ? humans.filter(p => p.slot !== N.slot) : [];
+  const pColors = N ? humans.map(p => NET_COLORS[p.slot]) : ids.map((id, i) => isDuel ? P_COLORS[i] : settings.colors[id] ?? CARS[id].look.base);
   // soupeři (jen na uzavřené trati): stejná auta jako hráči, jiné barvy; stojí v předních řadách, hráči vzadu
-  const nRiv = opts.opponents && track.analysis.closed ? RIVALS.length : 0;
-  const slots = gridPoses(track, nRiv + ids.length, isDuel && !nRiv);
+  // (v síťové hře je počítá hostitel, hosté dostanou jejich seznam a kreslí je podle sítě)
+  const nRiv = !track.analysis.closed ? 0 : N && !N.host ? N.rivals.length : opts.opponents ? RIVALS.length : 0;
+  const nHum = N ? humans.length : ids.length;
+  const slots = gridPoses(track, nRiv + nHum, (isDuel || nHum === 2) && !nRiv);
+  const hSlot = s => slots[nRiv + humans.findIndex(p => p.slot === s)];   // místo na roštu podle pořadí v místnosti
   const near = (a, b) => Math.hypot(((a >> 16) & 255) - ((b >> 16) & 255), ((a >> 8) & 255) - ((b >> 8) & 255), (a & 255) - (b & 255)) < 90;
   const rColors = RIVAL_COLORS.filter(col => !pColors.some(pc => near(col, pc)));
   const entrant = (i, id, color, pose, spec = CARS[id] || CARS.gt) => {
@@ -557,26 +570,38 @@ function startRace(data, opts = {}) {
     };
   };
   const players = ids.map((id, i) => {
-    const P = entrant(i, id, isDuel ? P_COLORS[i] : settings.colors[id] ?? null, slots[nRiv + i]);
+    const P = entrant(i, id, isDuel ? P_COLORS[i] : N ? NET_COLORS[N.slot] : settings.colors[id] ?? null, N ? hSlot(N.slot) : slots[nRiv + i]);
+    if (N) { P.slot = N.slot; P.name = humans.find(p => p.slot === N.slot).name; }
     P.arrow = makeArrow(); world.scene.add(P.arrow);
     // kokpit + vrstvy (karoserie bez kol → 10+i, kokpit → 20+i)
-    P.cockpit = buildCockpit(P.modelSpec);
+    P.cockpit = buildCockpit(P.modelSpec, P.model);
     const wheelMeshes = new Set();
     for (const w of P.model.wheels) w.steerG.traverse(o => { if (o.isMesh) wheelMeshes.add(o); });
     // u formule zůstanou kola z kokpitu vidět, u zavřených aut je zakryje kapota
     P.model.root.traverse(o => { if (o.isMesh && (!P.cockpit.open || !wheelMeshes.has(o))) o.layers.set(10 + i); });
-    P.cockpit.group.traverse(o => o.layers.set(20 + i));
+    P.cockpit.setLayers(i);
     P.model.root.add(P.cockpit.group);
     P.cam = isDuel ? new THREE.PerspectiveCamera(62, 2, 0.2, 6000) : world.camera;
     P.cs = isDuel ? newCamState() : camState;
-    P.cs.eye = P.cockpit.eye;
+    P.cs.eye = P.cockpit.eye; P.hand = P.handV = 0;
     return P;
   });
+  // ostatní hráči v síťové hře: auto se nepočítá, jen kreslí podle došlých stavů; nad ním jmenovka
+  const remotes = others.map((p, k) => {
+    const P = entrant(ids.length + k, p.car, NET_COLORS[p.slot], hSlot(p.slot));
+    Object.assign(P, { proxy: true, remote: true, slot: p.slot, name: p.name, snaps: [], spin: [0, 0, 0, 0] });
+    P.label = makeLabel(p.name, NET_COLORS[p.slot]); world.scene.add(P.label);
+    return P;
+  });
+  const base0 = ids.length + remotes.length;
   // na startu stojí rychlejší auta vpředu, pomalejší vzadu (hráči úplně vzadu)
-  const field = RIVALS.slice(0, nRiv).sort((a, b) => TOP[b.car] / ACC[b.car] - TOP[a.car] / ACC[a.car]);
-  const rivals = field.map((rv, r) => {
+  const field = N && !N.host ? [] : RIVALS.slice(0, nRiv).sort((a, b) => TOP[b.car] / ACC[b.car] - TOP[a.car] / ACC[a.car]);
+  const rivals = N && !N.host ? N.rivals.slice(0, nRiv).map((rv, r) => {
+    const P = entrant(base0 + r, rv.car, rv.color, slots[r]);
+    return Object.assign(P, { isAI: true, proxy: true, name: rv.name, rv: { trait: rv.trait }, snaps: [], spin: [0, 0, 0, 0] });
+  }) : field.map((rv, r) => {
     const L = RIVAL_LEVEL[oppLevel(opts.opponents)], base = CARS[rv.car];
-    const P = entrant(ids.length + r, rv.car, rColors[r % rColors.length], slots[r], { ...base, grip: base.grip * L.grip });
+    const P = entrant(base0 + r, rv.car, rColors[r % rColors.length], slots[r], { ...base, grip: base.grip * L.grip });
     P.isAI = true; P.rv = rv; P.name = rv.name;
     const corner = Math.min(rv.corner * L.corner, CORNER_MAX[rv.car] ?? 9);
     P.ai = new Autopilot(track, { ...rv, corner, brake: rv.brake * L.brake, racingLine: L.line, lane: L.line ? 0 : rv.lane });
@@ -584,18 +609,19 @@ function startRace(data, opts = {}) {
     return P;
   });
   // cílové časy kola soupeřů: ideální čas auta hráče (průměr hráčů) + margin povahy
-  if (rivals.length) {
+  if (rivals.length && !(N && !N.host)) {
+    const cars = N ? humans.map(p => p.car) : ids;
     const ref = new Autopilot(track, { racingLine: RIVAL_LEVEL[oppLevel(opts.opponents)].line });   // ideální jízda (bez povahy)
-    const tp = ids.reduce((s, id) => s + ref.estimateLap(TOP[id] / 3.6, ACC[id]) * EST[id], 0) / ids.length;
+    const tp = cars.reduce((s, id) => s + ref.estimateLap(TOP[id] / 3.6, ACC[id]) * EST[id], 0) / cars.length;
     for (const P of rivals) { P.target = tp * (1 + P.rv.margin + RIVAL_LEVEL[oppLevel(opts.opponents)].pace); P.dist = null; }
   }
   const { car, model } = players[0];
   const spec = car.spec;
   const closed = track.analysis.closed;
-  const laps = closed ? settings.laps : 0;
-  const best = closed && !isDuel ? Store.best(data.tiles, laps) : null;
+  const laps = closed ? opts.laps ?? settings.laps : 0;
+  const best = closed && !isDuel && !N ? Store.best(data.tiles, laps) : null;
   let ghost = null;
-  if (!isDuel && closed && settings.ghost && best && best.ghost && best.ghost.length) {
+  if (!isDuel && !N && closed && settings.ghost && best && best.ghost && best.ghost.length) {
     const gm = buildCarModel(CARS[best.car] || spec, { ghost: true });
     gm.root.visible = false;
     world.scene.add(gm.root);
@@ -605,8 +631,9 @@ function startRace(data, opts = {}) {
   const sw = st ? pathWorld(st, 0.5) : null;
   R = {
     data, opts, track, car, model, modelSpec: players[0].modelSpec, closed, laps, best, ghost, players, rivals, duel: isDuel,
-    all: [...players, ...rivals], recAI: [],
-    phase: 'countdown', count: 3.6, time: 0, lapStart: 0,
+    net: N || null, remotes, goAt: N ? N.goAt : 0,
+    all: [...players, ...remotes, ...rivals], recAI: [],
+    phase: 'countdown', count: N ? (N.goAt - net.now()) / 1000 : 3.6, time: 0, lapStart: 0,
     rec: [], stepN: 0, acc: 0, paused: false, finishT: 0, endTimer: null,
     startCenter: sw ? sw.p : null, startDir: sw ? sw.t : null,
     tvCams: makeTvCams(track), dents: [],
@@ -624,8 +651,13 @@ function startRace(data, opts = {}) {
   $('duelHud').classList.toggle('hidden', !isDuel);
   if (isDuel) players.forEach(P => { const el = $('pl' + P.i); el.querySelector('.nm').style.color = hexCss(P_COLORS[P.i]); el.querySelector('.pmsg').textContent = ''; el.querySelector('.pwarn').classList.add('hidden'); });
   $('hBest').textContent = best ? fmt(best.time) : '—';
-  $('hPosBox').classList.toggle('hidden', !nRiv);
-  $('replayBtn').style.display = isDuel ? 'none' : '';
+  $('hPosBox').classList.toggle('hidden', !nRiv && !remotes.length);
+  $('replayBtn').style.display = isDuel || N ? 'none' : '';
+  $('restartBtn').classList.toggle('hidden', !!N);
+  $('againBtn').textContent = N ? 'Zpět do místnosti' : 'Jet znovu';
+  $('pauseMenuBtn').textContent = N ? 'Odejít ze hry' : 'Hlavní menu';
+  $('resMenuBtn').textContent = N ? 'Odejít ze hry' : 'Hlavní menu';
+  $('resumeBtn').textContent = N ? 'Zpět do závodu' : 'Pokračovat';
   camLabel(CAMS[players[0].camMode]);
   $('pauseEditorBtn').classList.toggle('hidden', !opts.fromEditor);
   $('resEditorBtn').classList.toggle('hidden', !opts.fromEditor);
@@ -641,12 +673,13 @@ function cleanupRace() {
     P.cockpit?.dispose();
     if (P.i > 0) { world.scene.remove(P.model.root); P.model.dispose(); }
     if (P.arrow) world.scene.remove(P.arrow);
+    if (P.label) { world.scene.remove(P.label); P.label.material.map.dispose(); P.label.material.dispose(); }
   }
   if (R.ghost) { world.scene.remove(R.ghost.model.root); R.ghost.model.dispose(); }
   $('warn').classList.add('hidden');
   $('duelHud').classList.add('hidden');
   $('hud').classList.remove('duel');
-  world.views = null;
+  world.views = null; world.mirrors = null;
   world.camera.layers.enableAll();
   R = null;
   message('');
@@ -654,6 +687,8 @@ function cleanupRace() {
 
 function togglePause() {
   if (!R || raceOver()) return;
+  // v síťové hře se čas nezastaví – menu jen překryje závod a auto zatím stojí na brzdě
+  if (R.net) { R.netMenu = !R.netMenu; show(R.netMenu ? 'pause' : null); return; }
   R.paused = !R.paused;
   show(R.paused ? 'pause' : null);
 }
@@ -663,13 +698,14 @@ $('pauseMenuBtn').onclick = () => showMenu();
 $('pauseEditorBtn').onclick = () => backToEditor();
 $('resMenuBtn').onclick = () => showMenu();
 $('resEditorBtn').onclick = () => backToEditor();
-$('againBtn').onclick = () => { const d = R.data, o = R.opts; startRace(d, o); };
+$('againBtn').onclick = () => { if (R?.net) return backToLobby(); const d = R.data, o = R.opts; startRace(d, o); };
 $('replayBtn').onclick = () => startReplay();
 
 function backToEditor() {
   cleanupReplay(); cleanupRace();
   $('hud').classList.add('hidden');
   mode = 'editor'; show(null);
+  world.setGrassMask(null); world.blur = 0;
   world.camera.fov = 50; world.camera.updateProjectionMatrix();
   editor.open();
 }
@@ -771,13 +807,28 @@ function nearbyEngines(me, cam) {
     if (Q === me || Q.done === 'out' || !Q.car) continue;
     _ne.subVectors(Q.car.pos, cam.position);
     const dist = _ne.length();
-    if (dist > 90) continue;
+    if (dist > 130) continue;
     _ne.divideScalar(dist || 1);
     const approach = -_nv.subVectors(Q.car.vel, me.car.vel).dot(_ne);
-    list.push({ spec: Q.car.spec, rpm: Q.car.rpm, throttle: Q.car.throttle || 0, dist, pan: _ne.dot(_nr) * 0.9,
+    list.push({ spec: Q.car.spec, rpm: Q.car.rpm, throttle: Q.car.throttle || 0, speed: Q.car.speed || 0, dist, pan: _ne.dot(_nr) * 0.9,
       doppler: THREE.MathUtils.clamp(343 / (343 - approach), 0.8, 1.25) });
   }
   return list.sort((a, b) => a.dist - b.dist).slice(0, 3);
+}
+
+// zvuk auta podle kamery: u kamer mimo auto (TV, vrtulník) záleží na vzdálenosti, straně a Dopplerově jevu
+const _av = { name: '' };
+function audioView(name, cam, pos, vel) {
+  _av.name = name; _av.dist = null;
+  if (name !== 'tv' && name !== 'heli') return _av;
+  _ne.subVectors(pos, cam.position); _av.dist = _ne.length(); _ne.divideScalar(_av.dist || 1);
+  _nr.set(1, 0, 0).applyQuaternion(cam.quaternion); _av.pan = _ne.dot(_nr) * 0.9;
+  _av.doppler = THREE.MathUtils.clamp(343 / (343 + vel.dot(_ne)), 0.8, 1.25);
+  return _av;
+}
+const DECK = { bridge: 1, bridgeDry: 1, spiral: 1, spiralR: 1 };
+function ambienceTick(dt, track, time, cam, pos, speed, inWater, outside) {
+  if (audio.ctx) audio.ambience.update({ track, time, cam, pos, speed, inWater, outside }, dt);
 }
 
 // stojí auto na vozovce koly na obou stranách? (kolo na trávě = kontakt se zemí, ne s dílkem)
@@ -818,7 +869,7 @@ function progress(P) {
       P.lapTimes.push(R.time - lapStart);
       P.reached = 0; P.lastCp = 0;
       if (P.missed) setMissed(P, false);
-      if (P.lap >= R.laps) { if (P.isAI) { P.done = 'finish'; P.time = R.time; } else if (R.duel) duelFinish(P); else finishRace(); }
+      if (P.lap >= R.laps) { if (P.isAI) { P.done = 'finish'; P.time = R.time; } else if (R.duel) duelFinish(P); else if (R.net) netFinish(P); else finishRace(); }
       else {
         P.lap++;
         const txt = P.lap === R.laps ? 'POSLEDNÍ KOLO' : 'KOLO ' + P.lap;
@@ -914,7 +965,8 @@ function endDuel() {
 }
 // vzájemné srážky aut: každé auto = dva kruhy (předek, záď) v rovině, pružný odraz s částečnou ztrátou energie
 const _ca = [new THREE.Vector3(), new THREE.Vector3()], _cb = [new THREE.Vector3(), new THREE.Vector3()], _cn = new THREE.Vector3();
-function carContacts(a, b) {
+// fixedB: b je auto jiného hráče ze sítě – posune a odrazí se jen a (b si totéž spočítá na svém zařízení)
+function carContacts(a, b, fixedB = false) {
   if (Math.abs(a.pos.y - b.pos.y) > 2.2 || a.pos.distanceToSquared(b.pos) > 64) return 0;
   const circles = (c, out) => {
     const f = _cn.set(0, 0, 1).applyQuaternion(c.quat); f.y = 0; f.normalize();
@@ -928,11 +980,12 @@ function carContacts(a, b) {
     const d = _cn.length(), over = ra + rb - d;
     if (over <= 0 || d < 1e-4) continue;
     _cn.divideScalar(d);
-    a.pos.addScaledVector(_cn, over * mb / (ma + mb)); b.pos.addScaledVector(_cn, -over * ma / (ma + mb));
+    if (fixedB) a.pos.addScaledVector(_cn, over * 0.5);
+    else { a.pos.addScaledVector(_cn, over * mb / (ma + mb)); b.pos.addScaledVector(_cn, -over * ma / (ma + mb)); }
     const vrel = _v.subVectors(a.vel, b.vel).dot(_cn);
     if (vrel < 0) {
       const j = -(1.3) * vrel / (1 / ma + 1 / mb);
-      a.vel.addScaledVector(_cn, j / ma); b.vel.addScaledVector(_cn, -j / mb);
+      a.vel.addScaledVector(_cn, j / ma); if (!fixedB) b.vel.addScaledVector(_cn, -j / mb);
       hit = Math.max(hit, -vrel);
     }
   }
@@ -962,7 +1015,7 @@ function finishRace() {
   }
   const place = R.rivals.length ? standings().indexOf(R.players[0]) + 1 : 0;
   message(place ? place + '. MÍSTO' : 'CÍL!', 2.5, fmt(total));
-  audio.beep(1040, 0.4);
+  audio.beep(1040, 0.4); audio.ambience?.cheer(6, 1.2);
   $('resTitle').textContent = (place ? place + '. místo – ' : 'Cíl – ') + (R.data.name || '');
   $('resTime').textContent = fmt(total);
   $('resBadge').style.display = isBest ? '' : 'none';
@@ -983,6 +1036,7 @@ function processHits(car, model, rec, P = null) {
     model.dent(h.point, h.dir, depth, radius);
     const broken = car.zones[h.zone] > 35;
     if (broken) model.breakLights(h.zone);
+    if (R?.net) netDent(car, h.point, h.dir, depth, radius, h.zone, broken);
     if (P) { audio.bang(Math.min(2.5, 0.4 + h.dmg / 10)); P.shake = Math.max(P.shake, Math.min(1, h.dmg / 25)); rumble(P.i, 0.3 + h.dmg / 15, 220); }
     if (!rec) continue;
     R.dents.push({ t: R.time, point: h.point.clone(), dir: h.dir.clone(), depth, radius, zone: h.zone, broken });
@@ -1044,6 +1098,7 @@ function updateRace(dt) {
   const hold = { steer: 0, throttle: 0, brake: 0.6, handbrake: false, hold: true };
   const traffic = ALL.filter(P => P.done !== 'out').map(P => P.car);
   const inputs = ALL.map(P => {
+    if (P.proxy) return hold;   // auto jiného hráče / soupeř počítaný hostitelem
     if (P.isAI) {   // soupeři jedou dál i po dojetí do cíle (neblokují trať)
       if (P.done === 'out') return hold;
       if (R.phase === 'countdown') return { steer: 0, throttle: 0, brake: 1, handbrake: false, hold: true };
@@ -1052,15 +1107,16 @@ function updateRace(dt) {
     let input = R.duelAI && R.phase === 'racing' ? R.duelAI[P.i].input(P.car)   // ladění: autopilot pro oba
       : R.ai && P.i === 0 && R.phase === 'racing' ? R.ai.input(P.car) : readInput(R.duel ? P.i : -1);
     if (R.phase === 'countdown') input = { steer: input.steer, throttle: 0, brake: 1, handbrake: false, hold: true };
-    else if (raceOver() || P.done) input = hold;
+    else if (raceOver() || P.done || R.netMenu) input = hold;
     return input;
   });
   if (R.phase === 'countdown') {
     const before = Math.ceil(R.count);
-    R.count -= dt;
+    R.count = R.net ? (R.goAt - net.now()) / 1000 : R.count - dt;   // síť: start podle hodin hostitele
     const now = Math.ceil(R.count);
+    if (R.net && R.count > 3) message('PŘIPRAV SE', 0.2, 'start za okamžik…');
     if (now !== before && now > 0 && now <= 3) { message(String(now), 0.9); audio.beep(520, 0.15); }
-    if (R.count <= 0) { R.phase = 'racing'; message('START!', 0.9); audio.beep(1040, 0.35); }
+    if (R.count <= 0) { R.phase = 'racing'; message('START!', 0.9); audio.beep(1040, 0.35); audio.ambience?.cheer(4, 1); }
   } else if (raceOver()) {
     R.finishT += dt;
     if (R.phase === 'crashed' && R.finishT < 3) crashFx(dt, PL[0].car);
@@ -1072,8 +1128,15 @@ function updateRace(dt) {
     if (R.endTimer <= 0) endDuel();
   }
 
-  const active = ALL.filter(P => P.done !== 'out');
+  if (R.net) netTick(dt);
+  const active = ALL.filter(P => P.done !== 'out' && !P.proxy);
+  const proxies = R.net ? ALL.filter(P => P.proxy && P.done !== 'out') : [];
   R.acc += Math.min(dt, 1 / 20);
+  if (R.net && R.phase === 'racing') {   // čas závodu drží krok s hodinami hostitele (pasti jsou všude ve stejné fázi)
+    const err = (net.now() - R.goAt) / 1000 - (R.time + R.acc);
+    if (err > 1) R.time += err;   // po uspání karty / prohlížeče skok, jinak plynulé dorovnání
+    else R.acc = Math.max(0, R.acc + THREE.MathUtils.clamp(err * 0.1, -0.01, 0.05));
+  }
   while (R.acc >= STEP) {
     track.animate(R.time);   // demoliční koule, ventilátory, poryvy větru
     // stav před krokem – pro plynulé vykreslení mezi kroky fyziky (viz renderPose)
@@ -1093,18 +1156,23 @@ function updateRace(dt) {
         for (const P of [A, B]) if (!P.isAI) { P.shake = Math.max(P.shake, Math.min(0.6, hit / 20)); rumble(P.i, hit / 15, 120); }
       }
     }
+    // síť: srážky s auty ostatních – každé zařízení odráží jen svá auta (druhá strana totéž u sebe)
+    for (const A of active) for (const B of proxies) {
+      const hit = carContacts(A.car, B.car, true);
+      if (hit > 3 && !A.isAI) { audio.bang(Math.min(2, hit / 6)); A.shake = Math.max(A.shake, Math.min(0.6, hit / 20)); rumble(A.i, hit / 15, 120); }
+    }
     R.acc -= STEP;
     if (R.phase === 'racing') {
       R.time += STEP;
       R.stepN++;
-      if (!R.duel && R.stepN % REC_EVERY === 0) recordFrame();
+      if (!R.duel && !R.net && R.stepN % REC_EVERY === 0) recordFrame();
       for (const P of ALL) {
-        if (P.done === 'out') continue;
+        if (P.done === 'out' || P.proxy) continue;
         if (!P.done) progress(P);
         if (P.isAI) {
           if (P.car.destroyed && !P.done) { P.done = 'out'; P.model.root.visible = false; for (let k = 0; k < 20; k++) world.smoke.emit(P.car.pos, _v2.set(0, 0, 0), 1, k % 3 ? 2 : 3); }
           else if (P.car.crashed) respawn(P);   // soupeř po havárii jen pokračuje od kontrolního bodu
-        } else if (!P.done && (P.car.crashed || P.car.destroyed)) { if (R.duel) duelOut(P); else crashRace(); }
+        } else if (!P.done && (P.car.crashed || P.car.destroyed)) { if (R.duel) duelOut(P); else if (R.net) netOut(P); else crashRace(); }
       }
       if (R.duel && R.phase === 'racing') duelCheckEnd();
       if (R.phase !== 'racing') break;
@@ -1112,6 +1180,7 @@ function updateRace(dt) {
   }
 
   for (const P of ALL) {
+    if (P.proxy) { updateProxy(P, dt); continue; }
     if (P.done === 'out') continue;
     const car = P.car;
     // automatický návrat (soupeři i při uváznutí)
@@ -1138,7 +1207,7 @@ function updateRace(dt) {
     processHits(car, model, !R.duel && !P.isAI, P.isAI ? null : P);
     // slalom: poražený kužel auto jen mírně přibrzdí
     if (track.cones.length) {
-      const n = track.updateCones(dt, car.pos, car.quat, car.vel);
+      const n = track.hitCones(car.pos, car.quat, car.vel);
       if (n) { car.vel.multiplyScalar(0.96 ** n); if (!P.isAI) audio.bang(0.12 * n); }
     }
     if (!P.isAI) updateMissed(P, dt);
@@ -1152,25 +1221,48 @@ function updateRace(dt) {
     if (P.msgT > 0) { P.msgT -= dt; if (P.msgT <= 0) $('pl' + P.i).querySelector('.pmsg').classList.remove('show'); }
   }
 
+  if (track.cones.length) track.stepCones(dt);   // jednou za snímek, ne za každé auto
+
   // duch
   if (R.ghost) {
     const f = sampleFrames(R.ghost.frames, R.phase === 'countdown' ? 0 : R.time);
     R.ghost.model.root.visible = !!f;
+    if (f && CAMS[R.players[0].camMode] === 'cockpit' && R.car.pos.distanceToSquared(_cw.set(f[0], f[1], f[2])) < 36) R.ghost.model.root.visible = false;   // z kokpitu by zblízka zakryl výhled
     if (f) { R.ghost.model.root.position.set(f[0], f[1], f[2]); R.ghost.model.root.quaternion.set(f[3], f[4], f[5], f[6]); }
   }
 
   for (const P of PL) {
+    // Ruce jezdce: volant (a kola) v kokpitu se za řízením tlumeně dotahují, takže krátké ťuknutí je jen drobná korekce
+    // a do krajní polohy se volant dostane až při delším držení. Na jízdu to nemá vliv, jen na obraz.
+    if (P.cockpit) {
+      if (CAMS[P.camMode] !== 'cockpit') { P.hand = P.car.steer; P.handV = 0; }
+      else for (let t = Math.min(dt, 0.1), W = 6.5; t > 0; t -= 1 / 120) { const h = Math.min(t, 1 / 120); P.handV += ((P.car.steer - P.hand) * W * W - 2 * W * P.handV) * h; P.hand += P.handV * h; }
+      if (CAMS[P.camMode] === 'cockpit') for (const i of [0, 1]) P.model.wheels[i].steerG.rotation.y = P.hand;
+    }
     setCamLayers(P);
     if (P.cockpit) {
-      P.cockpit.spin.rotation.z = -P.car.steer * 3.2;   // volant podle natočení kol
-      if (CAMS[P.camMode] === 'cockpit') P.cockpit.update({ kmh: Math.abs(P.car.fwdSpeed) * 3.6, rpm: P.car.rpm, gear: P.car.gear, damage: P.car.damage });
+      const c = P.car, on = CAMS[P.camMode] === 'cockpit'; P.cockpit.group.visible = on;   // jinak se nepočítají ani jeho matice a stíny
+      if (on) {
+        const v = c.fwdSpeed, k = 1 - Math.exp(-dt * 6); P.gx = (P.gx || 0) + (THREE.MathUtils.clamp(c.ang.y * v / 9.81, -3, 3) - (P.gx || 0)) * k; P.gz = (P.gz || 0) + (THREE.MathUtils.clamp((v - (P.lastV ?? v)) / Math.max(dt, 1e-3) / 9.81, -3, 3) - (P.gz || 0)) * k;
+        P.cockpit.setAspect(R.duel ? window.innerWidth / 2 / window.innerHeight : window.innerWidth / window.innerHeight);
+        P.cockpit.update({ steer: P.hand, kmh: Math.abs(v) * 3.6, rpm: c.rpm, gear: c.gear, damage: c.damage, time: P.time ?? R.time, lap: Math.min(P.lap, R.laps || 1), laps: R.laps || 1, throttle: c.throttle || 0, brake: c.braking || 0, gx: P.gx, gz: P.gz }, dt);
+      }
+      P.lastV = c.fwdSpeed;
     }
     const pose = renderPose(P);
-    updateCamera(dt, pose.pos, pose.quat, CAMS[P.camMode], R.tvCams, P.car.speed, P.cam, P.cs, P);
+    updateCamera(dt, pose.pos, pose.quat, CAMS[P.camMode], R.tvCams, P.car.speed, P.cam, P.cs, P, P.model.hood);
   }
-  if (!R.duel) world.focusShadow(PL[0].car.pos);
+  world.mirrors = PL.filter(P => P.cockpit && CAMS[P.camMode] === 'cockpit').map(P => ({ list: P.cockpit.mirrors, cam: P.cam }));   // zpětná zrcátka
+  if (!R.duel) world.focusShadow(PL[0].car.pos, world.camera);
+  world.blur = R.duel || ['tv', 'cockpit'].includes(CAMS[PL[0].camMode]) ? 0 : THREE.MathUtils.clamp((PL[0].car.speed - 28) / 45, 0, 1) * 0.10;
   audio.setInterior(CAMS[PL[0].camMode] === 'cockpit');
-  audio.update(PL[0].car, true);
+  { // auto na mostovce (dutý zvuk pod koly)
+    const c = PL[0].car, tile = track.tileAt(c.pos.x, c.pos.z), name = CAMS[PL[0].camMode], cam = PL[0].cam || world.camera;
+    c.onDeck = !!tile && (DECK[tile.type] || (tile.e || 0) > 0) && c.wheels.some(w => w.contact && !w.ground);
+    const v = audioView(name, cam, c.pos, c.vel);
+    audio.update(c, true, v);
+    ambienceTick(dt, track, R.time, cam, c.pos, c.speed, c.inWater, v.dist != null);
+  }
   audio.updateOthers(nearbyEngines(PL[0], PL[0].cam || world.camera));
   if (R.duel) updateDuelHud(); else updateHud(PL[0].car);
 }
@@ -1194,7 +1286,9 @@ function standings() {
     : ((P.lap - 1) * n + P.reached) * 1000 - Math.min(999, P.car.pos.distanceTo(missedTarget(P)));
   return [...R.all].sort((a, b) => score(b) - score(a));
 }
-const who = P => P.isAI ? `${P.name} – ${CARS[P.id].name} (${P.rv.trait})` : R.duel ? (P.i ? 'Hráč 2' : 'Hráč 1') : 'Ty';
+const esc = s => String(s).replace(/[<>&"]/g, '');
+const who = P => P.remote ? `${esc(P.name)} – ${CARS[P.id].name}` : P.isAI ? `${P.name} – ${CARS[P.id].name} (${P.rv.trait})`
+  : R.duel ? (P.i ? 'Hráč 2' : 'Hráč 1') : R.net ? `${esc(P.name)} (ty) – ${CARS[P.id].name}` : 'Ty';
 function standingsHtml(list) {
   return list.map((P, k) => `<span style="color:${hexCss(P.color ?? CARS[P.id].look.base)};text-shadow:0 0 1px #fff,0 0 1px #fff">■</span> ${k + 1}. ${who(P)} – ${P.done === 'finish' ? fmt(P.time) : P.done === 'out' ? 'vypadl' : P.done && !P.isAI ? ({ crash: 'havárie', destroyed: 'auto zničeno', timeout: 'nedojel včas' })[P.done] : 'na trati'}`).join('<br>');
 }
@@ -1237,7 +1331,7 @@ function resetCamera(car, cs = camState) {
   cs.up.set(0, 1, 0);
   cs.tv = -1;
 }
-function updateCamera(dt, pos, quat, modeName, tvCams, speed, cam = world.camera, camState = globalCam, shaker = null) {
+function updateCamera(dt, pos, quat, modeName, tvCams, speed, cam = world.camera, camState = globalCam, shaker = null, hood = null) {
   const fwd = _cf.set(0, 0, 1).applyQuaternion(quat);
   const up = _cu.set(0, 1, 0).applyQuaternion(quat);
   let fov = 62;
@@ -1273,10 +1367,10 @@ function updateCamera(dt, pos, quat, modeName, tvCams, speed, cam = world.camera
     const hd = camState.head || _cw2.set(0, 0, 0);
     cam.position.copy(pos).addScaledVector(left, e.x + hd.x).addScaledVector(up, e.y + hd.y).addScaledVector(fwd, e.z + hd.z);
     cam.up.copy(up);
-    cam.lookAt(_cl.copy(cam.position).addScaledVector(fwd, 20).addScaledVector(up, -1.5));
+    cam.lookAt(_cl.copy(cam.position).addScaledVector(fwd, 20).addScaledVector(up, -(e.drop ?? 1.5)).addScaledVector(left, e.side ?? 0));
     fov = 72 + Math.min(8, speed * 0.08);
   } else if (modeName === 'hood') {
-    cam.position.copy(pos).addScaledVector(up, 0.72).addScaledVector(fwd, 0.1);
+    cam.position.copy(pos).addScaledVector(up, hood ? hood.y : 0.72).addScaledVector(fwd, hood ? hood.z : 0.1);
     cam.up.copy(up);
     cam.lookAt(_cl.copy(pos).addScaledVector(fwd, 20).addScaledVector(up, 0.3));
     fov = 70 + Math.min(12, speed * 0.15);
@@ -1364,8 +1458,11 @@ function updateHud(car) {
   const an = ang(car.rpm);
   g.strokeStyle = '#ff4a2e'; g.lineWidth = 4; g.beginPath(); g.moveTo(cx + Math.cos(an) * 30, cy + Math.sin(an) * 30); g.lineTo(cx + Math.cos(an) * 116, cy + Math.sin(an) * 116); g.stroke();
 
-  if (R.rivals.length) $('hPos').textContent = `${standings().indexOf(P) + 1}/${R.all.length}`;
-  drawMinimap([{ car, color: '#ff4a2e', P }]);
+  if (R.rivals.length || R.remotes.length) $('hPos').textContent = `${standings().indexOf(P) + 1}/${R.all.length}`;
+  // síť: ostatní hráči jako šipky v jejich barvě, vlastní auto navrchu
+  const others = R.remotes.filter(Q => Q.done !== 'out').map(Q => ({ car: Q.car, color: hexCss(Q.color), P: Q }));
+  drawMinimap([...others, { car, color: R.net ? hexCss(NET_COLORS[R.net.slot]) : '#ff4a2e', P }]);
+  if (R.net && R.endTimer != null && R.phase === 'racing' && !P.done && !$('msg').classList.contains('show')) $('sub').textContent = `🏁 Konec závodu za ${Math.ceil(R.endTimer)} s`;
 }
 
 // minimapa: trať, vynechaný kontrolní bod, duch a šipky aut
@@ -1379,7 +1476,7 @@ function drawMinimap(list) {
     const [tx, ty] = toM(missedTarget(P));
     m.strokeStyle = color; m.lineWidth = 3; m.beginPath(); m.arc(tx, ty, 8, 0, 7); m.stroke();
   }
-  for (const Q of R.rivals) if (Q.done !== 'out') {
+  for (const Q of R.rivals) if (Q.done !== 'out' && Q.model.root.visible) {
     const [x, y] = toM(Q.car.pos);
     m.fillStyle = hexCss(Q.color); m.strokeStyle = 'rgba(0,0,0,0.7)'; m.lineWidth = 1;
     m.beginPath(); m.arc(x, y, 3.5, 0, 7); m.fill(); m.stroke();
@@ -1419,6 +1516,407 @@ function updateDuelHud() {
   drawMinimap(R.players.map(P => ({ car: P.car, color: hexCss(P_COLORS[P.i]), P })));
 }
 
+// ------------------------------------------------------------ hra po síti
+// Každé zařízení počítá fyziku jen svého auta a 30× za sekundu posílá jeho stav; auta ostatních se kreslí podle
+// došlých stavů (dopočet mezi nimi, krátce i dopředu podle rychlosti). Hostitel navíc počítá počítačové soupeře,
+// přeposílá stavy všem a rozhoduje o konci závodu. Start, čas závodu i pasti běží podle hodin hostitele.
+const NET_COLORS = [0xd81f26, 0x1f5fd8, 0x2f9e3a, 0xf0c21c];
+const NET_MAX = 4, NET_HZ = 30, NET_VER = 1;
+const NET_DELAY = 70;   // ms – auta ostatních se kreslí o kousek zpět, aby šlo plynule dopočítat mezi stavy
+const DONE_CODES = [null, 'finish', 'crash', 'destroyed', 'timeout', 'out'];
+const ZONES = ['front', 'rear', 'left', 'right'];
+const OPP_NAMES = ['bez soupeřů', 'lehcí soupeři', 'střední soupeři', 'těžcí soupeři', 'mistři'];
+let net = null;
+let lobby = null;   // místnost: { host, code, me (moje místo), players: [{ id, name, car, slot }], track, laps, opp }
+const r3 = x => Math.round(x * 1000) / 1000;
+const cleanName = s => String(s || '').replace(/[<>&"]/g, '').trim().slice(0, 14) || 'Hráč';
+
+function netStatus(text, bad = false) { const el = $('netStatus'); el.textContent = text; el.classList.toggle('bad', bad); }
+function netBusy(v) { for (const id of ['netHostBtn', 'netJoinBtn']) $(id).disabled = v; }
+function openNet() {
+  mode = 'net'; show('net');
+  const inRoom = !!lobby;
+  $('netStart').classList.toggle('hidden', inRoom);
+  $('netLobby').classList.toggle('hidden', !inRoom);
+  $('netBackBtn').textContent = inRoom ? 'Odejít ze hry' : 'Zpět do menu';
+  $('netGoBtn').classList.toggle('hidden', !lobby?.host);
+  if (inRoom) renderLobby();
+  else { $('netName').value = settings.netName || ''; if (!net) netStatus(''); }
+}
+function myName() {
+  const n = cleanName($('netName').value);
+  settings.netName = n; Store.saveSettings(settings);
+  return n;
+}
+function netFail(e) {
+  net?.close(); net = null; lobby = null;
+  netBusy(false);
+  if (mode === 'net') { openNet(); netStatus(netError(e), true); }
+}
+// odchod ze hry (hostitel tím hru ukončí všem)
+function leaveNet() {
+  if (!net) return;
+  const n = net; net = null; lobby = null;
+  if (n.isHost) n.broadcast({ t: 'bye' });
+  n.on = {};
+  setTimeout(() => n.close(), 250);   // ať stihne odejít zpráva o konci
+}
+function netLost(text = 'Spojení s hostitelem bylo přerušeno.') {
+  if (!net) return;
+  leaveNet();
+  showMenu();
+  dialog('Hra po síti', `<p>${esc(text)}</p>`, [['OK', null, true]]);
+}
+function hookNet() {
+  net.on.data = (from, m) => { if (m && typeof m === 'object') (net.isHost ? hostData(from, m) : clientData(m)); };
+  net.on.leave = id => hostLeave(id);
+  net.on.lost = () => netLost();
+  net.on.error = e => { if (mode === 'net') netStatus(netError(e), true); };
+}
+
+$('netHostBtn').onclick = async () => {
+  if (net) return;
+  audio.init();
+  const name = myName();
+  netBusy(true); netStatus('Zakládám hru…');
+  net = new Net();
+  try {
+    const code = await net.host();
+    lobby = { host: true, code, me: 0, players: [{ id: 'host', name, car: CARS[settings.car] ? settings.car : 'gt', slot: 0 }],
+      track: selectedTrack, laps: settings.laps || 1, opp: oppLevel(settings.opponents) };
+    hookNet();
+    openNet();
+    netStatus('Řekni ostatním kód hry. Až se připojí, spusť závod.');
+  } catch (e) { netFail(e); }
+  netBusy(false);
+};
+$('netJoinBtn').onclick = async () => {
+  if (net) return;
+  audio.init();
+  const code = $('netCode').value.replace(/\D/g, '');
+  if (code.length !== 4) return netStatus('Zadej čtyřmístný kód hry.', true);
+  const name = myName();
+  netBusy(true); netStatus('Připojuji se ke hře ' + code + '…');
+  net = new Net();
+  try {
+    await net.join(code);
+    hookNet();
+    net.send({ t: 'hello', name, car: CARS[settings.car] ? settings.car : 'gt', v: NET_VER });
+    netStatus('Připojeno, čekám na hostitele…');
+  } catch (e) { netFail(e); return; }
+  netBusy(false);
+};
+$('netCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('netJoinBtn').click(); });
+$('netBackBtn').onclick = () => showMenu();
+$('netCar').onchange = e => {
+  const id = e.target.value;
+  settings.car = id; Store.saveSettings(settings);
+  $('netCarImg').src = carThumb(id, NET_COLORS[lobby.me]);
+  if (lobby.host) { lobby.players[0].car = id; syncLobby(); } else net.send({ t: 'car', car: id });
+};
+$('netTrack').onchange = e => { lobby.track = e.target.value; selectedTrack = lobby.track; settings.track = lobby.track; Store.saveSettings(settings); syncLobby(); };
+$('netGoBtn').onclick = () => {
+  if (!lobby?.host) return;
+  if (lobby.players.length < 2) return netStatus('Počkej, až se připojí aspoň jeden další hráč.', true);
+  const data = clone(netTrack());
+  const goAt = net.now() + 5000;   // čas na postavení trati u všech
+  const players = lobby.players.map(({ name, car, slot }) => ({ name, car, slot }));
+  startRace(data, { net: { slot: 0, players, goAt, host: true }, laps: lobby.laps, opponents: lobby.opp });
+  net.broadcast({ t: 'start', data, laps: lobby.laps, opp: lobby.opp, goAt, players,
+    rivals: R.rivals.map(P => ({ name: P.name, car: P.id, color: P.color, trait: P.rv.trait })) });
+};
+
+const netTrack = () => allTracks().find(t => t.id === lobby.track) || BUILTIN[0];
+function trackMapUrl(tr) {
+  const key = (tr.id || tr.name) + ':' + tr.tiles.length;
+  if (!mapCache.has(key)) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 200;
+    drawTrackMap(cv.getContext('2d'), tr.tiles, 200, { deco: true, bg: '#3f5f2e', fit: true });
+    mapCache.set(key, cv.toDataURL());
+  }
+  return mapCache.get(key);
+}
+function renderLobby() {
+  $('netCodeShow').textContent = lobby.code;
+  const list = $('netPlayers'); list.innerHTML = '';
+  for (let s = 0; s < NET_MAX; s++) {
+    const p = lobby.players.find(q => q.slot === s), row = document.createElement('div');
+    if (!p) { row.className = 'empty'; row.textContent = 'volné místo'; }
+    else {
+      row.innerHTML = `<i style="background:${hexCss(NET_COLORS[s])}"></i><b></b><span></span>`;
+      row.querySelector('b').textContent = p.name + (s === lobby.me ? ' (ty)' : '');
+      row.querySelector('span').textContent = (s === 0 ? 'hostitel · ' : '') + (CARS[p.car] || CARS.gt).name;
+    }
+    list.appendChild(row);
+  }
+  const sel = $('netCar');
+  if (!sel.options.length) for (const [id, c] of Object.entries(CARS)) sel.add(new Option(c.name, id));
+  const me = lobby.players.find(p => p.slot === lobby.me);
+  sel.value = me?.car || settings.car;
+  $('netCarImg').src = carThumb(sel.value, NET_COLORS[lobby.me]);
+  $('netHostOpts').classList.toggle('hidden', !lobby.host);
+  const tr = lobby.host ? netTrack() : lobby.trackData;
+  if (lobby.host) {
+    const ts = $('netTrack'); ts.innerHTML = '';
+    const group = (label, items) => {
+      if (!items.length) return;
+      const og = document.createElement('optgroup'); og.label = label;
+      for (const t of items) og.appendChild(new Option(t.name, t.id));
+      ts.appendChild(og);
+    };
+    for (let d = 1; d <= 4; d++) group('★'.repeat(d) + '☆'.repeat(4 - d), BUILTIN.filter(t => t.difficulty === d));
+    group('Vlastní tratě', Store.tracks());
+    ts.value = tr.id;
+    document.querySelectorAll('#netLaps button').forEach(b => {
+      b.classList.toggle('on', +b.dataset.l === lobby.laps);
+      b.onclick = () => { lobby.laps = +b.dataset.l; syncLobby(); };
+    });
+    document.querySelectorAll('#netOpp button').forEach(b => {
+      b.classList.toggle('on', +b.dataset.o === lobby.opp);
+      b.onclick = () => { lobby.opp = +b.dataset.o; syncLobby(); };
+    });
+    $('netTrackInfo').textContent = '';
+  } else $('netTrackInfo').textContent = `Trať: ${tr.name} · ${lobby.laps} ${lobby.laps === 1 ? 'kolo' : 'kola'} · ${OPP_NAMES[lobby.opp] || ''}`;
+  $('netMap').src = trackMapUrl(tr);
+  $('netGoBtn').disabled = lobby.players.length < 2;
+}
+function syncLobby() {
+  const tr = netTrack();
+  const m = { t: 'lobby', code: lobby.code, players: lobby.players.map(({ name, car, slot }) => ({ name, car, slot })),
+    track: { name: tr.name, tiles: tr.tiles }, laps: lobby.laps, opp: lobby.opp };
+  for (const p of lobby.players) if (p.id !== 'host') net.sendTo(p.id, { ...m, you: p.slot });
+  if (mode === 'net') renderLobby();
+}
+function backToLobby() {
+  cleanupRace();
+  $('hud').classList.add('hidden');
+  ensureBackdrop();
+  if (!lobby) return showMenu();
+  openNet();
+  if (lobby.host) { syncLobby(); netStatus('Vyber další trať a spusť závod.'); }
+  else netStatus('Čekej, až hostitel spustí další závod.');
+}
+
+// hostitel: zprávy od hostů
+function hostData(id, m) {
+  if (!lobby) return;
+  const P = lobby.players.find(p => p.id === id);
+  if (m.t === 'hello') {
+    if (P) return;
+    const why = m.v !== NET_VER ? 'Hostitel má jinou verzi hry – obnovte stránku na obou zařízeních.'
+      : R?.net && !raceOver() ? 'Závod právě běží – připoj se, až skončí.'
+      : lobby.players.length >= NET_MAX ? 'Hra je plná (nejvýš 4 hráči).' : null;
+    if (why) { net.sendTo(id, { t: 'full', why }); net.kick(id); return; }
+    const used = new Set(lobby.players.map(p => p.slot));
+    let slot = 0; while (used.has(slot)) slot++;
+    const p = { id, name: cleanName(m.name), car: CARS[m.car] ? m.car : 'gt', slot };
+    lobby.players.push(p); lobby.players.sort((a, b) => a.slot - b.slot);
+    toast('📶 Do hry přišel hráč ' + p.name);
+    if (mode === 'net') netStatus(lobby.players.length < 2 ? '' : 'Můžeš spustit závod.');
+    syncLobby();
+  } else if (!P) return;
+  else if (m.t === 'car' && CARS[m.car]) { P.car = m.car; syncLobby(); }
+  else if (m.t === 's') {
+    if (!R?.net || m.g !== R.goAt) return;
+    netRecv(R.remotes.find(Q => Q.slot === P.slot), m.ts, m.c);
+    net.broadcast({ t: 's', g: m.g, slot: P.slot, ts: m.ts, c: m.c }, id);   // ostatním hned dál
+  } else if (m.t === 'dent') {
+    const msg = { ...m, slot: P.slot, ai: undefined };
+    applyDent(msg);
+    net.broadcast(msg, id);
+  }
+}
+function hostLeave(id) {
+  const p = lobby?.players.find(q => q.id === id);
+  if (!p) return;
+  lobby.players = lobby.players.filter(q => q !== p);
+  toast('📶 Ze hry odešel hráč ' + p.name);
+  netLeft(p.slot);
+  net.broadcast({ t: 'left', slot: p.slot });
+  syncLobby();
+}
+function netLeft(slot) {
+  const P = R?.remotes?.find(Q => Q.slot === slot);
+  if (!P || P.done === 'out') return;
+  P.done = 'out'; P.model.root.visible = false; P.label.visible = false;
+}
+// host: zprávy od hostitele
+function clientData(m) {
+  if (m.t === 'lobby') {
+    const first = !lobby;
+    lobby = { host: false, code: m.code, me: m.you, players: m.players, trackData: m.track, laps: m.laps, opp: m.opp };
+    if (first) toast('📶 Připojeno ke hře ' + m.code);
+    if (mode === 'net') { openNet(); netStatus('Čekej, až hostitel spustí závod.'); }
+  } else if (m.t === 'full') netFail(new Error(m.why));
+  else if (m.t === 'bye') netLost('Hostitel ukončil hru.');
+  else if (m.t === 'left') netLeft(m.slot);
+  else if (m.t === 'start') {
+    if (!lobby) return;
+    if (editor.active) editor.close();
+    startRace(m.data, { net: { slot: lobby.me, players: m.players, goAt: m.goAt, host: false, rivals: m.rivals || [] }, laps: m.laps, opponents: m.opp });
+  } else if (!R?.net) return;
+  else if (m.t === 'w') {
+    if (m.g !== R.goAt) return;
+    for (const [slot, c] of m.cars) netRecv(R.remotes.find(Q => Q.slot === slot), m.ts, c);
+    m.ai.forEach((c, r) => netRecv(R.rivals[r], m.ts, c));
+    R.endTimer = m.e;
+  } else if (m.t === 's') { if (m.g === R.goAt) netRecv(R.remotes.find(Q => Q.slot === m.slot), m.ts, m.c); }
+  else if (m.t === 'dent') applyDent(m);
+  else if (m.t === 'end') { if (m.g === R.goAt) endNet(); }
+}
+
+// stav auta pro síť: poloha, natočení, rychlost, řízení, motor, pérování, postup závodem
+function packCar(P) {
+  const c = P.car, w = c.wheels;
+  return [c.pos.x, c.pos.y, c.pos.z, c.quat.x, c.quat.y, c.quat.z, c.quat.w, c.vel.x, c.vel.y, c.vel.z,
+    c.steer, c.rpm, c.throttle || 0, c.fwdSpeed, c.gear, c.damage, c.braking || 0, c.skid || 0,
+    w[0].comp, w[1].comp, w[2].comp, w[3].comp, P.lap, P.reached, DONE_CODES.indexOf(P.done ?? null), P.time ?? -1].map(r3);
+}
+function netRecv(P, ts, s) {
+  if (!P || !Array.isArray(s) || s.length < 26) return;
+  const b = P.snaps;
+  if (b.length && ts <= b[b.length - 1].t) return;
+  b.push({ t: ts, s });
+  if (b.length > 12) b.shift();
+  // postup závodem hned (zpráva o konci závodu může přijít dřív, než se auto znovu vykreslí)
+  P.lap = s[22]; P.reached = s[23]; P.time = s[25] >= 0 ? s[25] : null;
+  P.done = DONE_CODES[s[24]] ?? null;
+}
+// odeslání vlastního stavu (hostitel posílá i soupeře a odpočet do konce závodu)
+function netTick(dt, force = false) {
+  const t = performance.now();
+  if (!net || (!force && t - (R.netSent || 0) < 1000 / NET_HZ)) return;
+  R.netSent = t;
+  const me = R.players[0], ts = net.now(), g = R.goAt;
+  if (net.isHost) {
+    net.broadcast({ t: 'w', g, ts, cars: [[R.net.slot, packCar(me)]], ai: R.rivals.map(packCar), e: R.endTimer ?? null });
+    if (R.phase === 'racing') netHostEnd(dt);
+  } else net.send({ t: 's', g, ts, c: packCar(me) });
+}
+// hostitel: konec závodu, až dojedou (nebo vypadnou) všichni hráči, nejpozději 30 s po prvním v cíli
+function netHostEnd() {
+  const now = performance.now(), dt = Math.min(0.5, (now - (R.endCheck || now)) / 1000);
+  R.endCheck = now;
+  const humans = [R.players[0], ...R.remotes.filter(P => P.done !== 'out')];
+  if (humans.every(P => P.done)) return endNet();
+  if (R.endTimer == null) { if (humans.some(P => P.done === 'finish')) R.endTimer = 30; }
+  else if ((R.endTimer -= dt) <= 0) endNet();
+}
+function netFinish(P) {
+  P.done = 'finish'; P.time = R.time;
+  const place = standings().indexOf(P) + 1;
+  message(place + '. MÍSTO', 3, 'CÍL! · ' + fmt(P.time));
+  audio.beep(place === 1 ? 1040 : 700, 0.4);
+  netTick(0, true);
+}
+function netOut(P) {
+  const kmh = P.car.crashed ? Math.round(P.car.crashed.speed * 3.6) : 0;
+  P.done = P.car.crashed ? 'crash' : 'destroyed';
+  P.model.setBurnt(true);
+  setMissed(P, false);
+  rumble(P.i, 1, 700);
+  audio.bang(3); P.shake = 1;
+  for (let k = 0; k < 30; k++) world.smoke.emit(P.car.pos, _v2.set(0, 0, 0), 1, k % 3 ? 2 : 3);
+  message(P.car.crashed ? 'HAVÁRIE!' : 'AUTO ZNIČENO!', 3, P.car.crashed ? `Čelní náraz v ${kmh} km/h – vypadáváš` : 'Poškození 100 % – vypadáváš');
+  netTick(0, true);
+}
+function endNet() {
+  if (!R?.net || raceOver()) return;
+  if (net?.isHost) net.broadcast({ t: 'end', g: R.goAt });
+  const me = R.players[0];
+  if (!me.done) me.done = 'timeout';
+  for (const P of R.remotes) if (!P.done) P.done = 'timeout';
+  R.phase = 'finished'; R.finishT = 0; R.netMenu = false;
+  const st = standings(), win = st.find(P => P.done === 'finish'), place = st.indexOf(me) + 1;
+  const winName = win ? (win === me ? 'ty' : esc(win.name)) : '';
+  message(me.done === 'finish' ? place + '. MÍSTO' : 'KONEC ZÁVODU', 2.5, win ? 'Vítěz: ' + winName : 'Nikdo nedojel do cíle');
+  $('resTitle').textContent = win ? (win === me ? '🏆 Vyhrál jsi!' : 'Vítěz: ' + winName) : 'Nikdo nedojel do cíle';
+  $('resTime').textContent = me.done === 'finish' ? fmt(me.time) : '—';
+  $('resBadge').style.display = 'none';
+  $('resLaps').innerHTML = standingsHtml(st);
+  $('resBest').textContent = me.done === 'finish' ? `Tvoje umístění: ${place}. z ${st.length}` : '';
+}
+// promáčkliny posílat ostatním (auto ostatních pak vypadá stejně pomlácené)
+function netDent(car, p, d, depth, radius, zone, broken) {
+  const P = R.all.find(Q => Q.car === car);
+  if (!P || P.proxy || !net) return;
+  const msg = { t: 'dent', g: R.goAt, d: [p.x, p.y, p.z, d.x, d.y, d.z, depth, radius, ZONES.indexOf(zone), broken ? 1 : 0].map(r3) };
+  if (P.isAI) msg.ai = R.rivals.indexOf(P); else msg.slot = R.net.slot;
+  if (net.isHost) net.broadcast(msg); else net.send(msg);
+}
+function applyDent(m) {
+  if (!R?.net || m.g !== R.goAt || !Array.isArray(m.d)) return;
+  const P = m.ai != null ? R.rivals[m.ai] : R.remotes.find(Q => Q.slot === m.slot);
+  if (!P?.proxy) return;
+  const d = m.d;
+  P.model.dent(new THREE.Vector3(d[0], d[1], d[2]), new THREE.Vector3(d[3], d[4], d[5]), d[6], d[7]);
+  if (d[9]) P.model.breakLights(ZONES[d[8]]);
+}
+// auto ze sítě: poloha dopočtená mezi došlými stavy (o NET_DELAY zpět), za posledním stavem krátce podle rychlosti
+const _pq = new THREE.Quaternion(), _pq2 = new THREE.Quaternion();
+function updateProxy(P, dt) {
+  const car = P.car, b = P.snaps, model = P.model;
+  if (P.done === 'out') return;
+  if (b.length) {
+    const t = net ? net.now() - NET_DELAY : 0;
+    let k = b.length - 1;
+    while (k > 0 && b[k].t > t) k--;
+    const A = b[k].s, nx = b[k + 1];
+    if (nx && t >= b[k].t) {
+      const B = nx.s, f = Math.min(1, (t - b[k].t) / Math.max(1, nx.t - b[k].t));
+      car.pos.set(A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f);
+      _pq.set(A[3], A[4], A[5], A[6]); _pq2.set(B[3], B[4], B[5], B[6]);
+      car.quat.copy(_pq.slerp(_pq2, f));
+      car.vel.set(A[7] + (B[7] - A[7]) * f, A[8] + (B[8] - A[8]) * f, A[9] + (B[9] - A[9]) * f);
+    } else {
+      const ex = Math.min(0.25, Math.max(0, (t - b[k].t) / 1000));
+      car.vel.set(A[7], A[8], A[9]);
+      car.pos.set(A[0] + A[7] * ex, A[1] + A[8] * ex, A[2] + A[9] * ex);
+      car.quat.set(A[3], A[4], A[5], A[6]);
+    }
+    const L = b[b.length - 1].s;
+    car.steer = A[10]; car.rpm = A[11]; car.throttle = A[12]; car.fwdSpeed = A[13]; car.gear = A[14];
+    car.damage = L[15]; car.braking = A[16]; car.skid = A[17]; car.speed = car.vel.length();
+    for (let i = 0; i < 4; i++) car.wheels[i].comp = A[18 + i];
+    const done = P.done;
+    if (done !== P.seenDone) {
+      P.seenDone = done;
+      if (done === 'crash' || done === 'destroyed') {
+        model.setBurnt(true);
+        for (let k = 0; k < 20; k++) world.smoke.emit(car.pos, _v2.set(0, 0, 0), 1, k % 3 ? 2 : 3);
+        if (P.remote) toast(`💥 ${P.name} vypadává`);
+      } else if (done === 'finish' && P.remote) toast(`🏁 ${P.name} v cíli`);
+      else if (done === 'out') { model.root.visible = false; if (P.label) P.label.visible = false; return; }
+    }
+  }
+  model.root.visible = true;
+  model.root.position.copy(car.pos);
+  model.root.quaternion.copy(car.quat);
+  P.wst ||= [0, 1, 2, 3].map(() => ({ comp: 0, spin: 0 }));
+  for (let i = 0; i < 4; i++) { P.spin[i] += car.fwdSpeed / car.d.wheelR * dt; P.wst[i].comp = car.wheels[i].comp; P.wst[i].spin = P.spin[i]; }
+  model.update({ steer: car.steer, wheels: P.wst, braking: car.braking });
+  if (P.label) { P.label.visible = car.pos.distanceTo((R.players[0].cam || world.camera).position) < 260; P.label.position.set(car.pos.x, car.pos.y + 2.1, car.pos.z); }
+  if (R.track.cones.length) R.track.hitCones(car.pos, car.quat, car.vel);
+  damageSmoke(dt, car, car.pos, car.quat);
+  if (car.skid > 0.45 && car.speed > 3 && Math.random() < car.skid * dt * 25) world.smoke.emit(_v.copy(car.pos).setY(car.pos.y - 0.5), car.vel, car.skid, 0);
+}
+// jmenovka nad autem jiného hráče
+function makeLabel(text, color) {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const g = cv.getContext('2d');
+  g.font = '800 32px "Exo 2", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const w = Math.min(250, g.measureText(text).width + 36), x = 128 - w / 2;
+  g.fillStyle = 'rgba(10,14,20,0.72)'; g.strokeStyle = hexCss(color); g.lineWidth = 4;
+  g.beginPath(); if (g.roundRect) g.roundRect(x, 8, w, 48, 14); else g.rect(x, 8, w, 48);
+  g.fill(); g.stroke();
+  g.fillStyle = '#fff'; g.fillText(text, 128, 33);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  // stálá velikost na obrazovce (zblízka nezakrývá výhled, zdálky je čitelná)
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(0.18, 0.045, 1); s.renderOrder = 9;
+  return s;
+}
+
 // ------------------------------------------------------------ přehrávání záznamu
 function rebuildReplayModel() {
   world.scene.remove(R.model.root); R.model.dispose();
@@ -1427,7 +1925,7 @@ function rebuildReplayModel() {
   RP.dentIdx = 0;
 }
 function startReplay() {
-  world.camera.layers.enableAll();
+  world.camera.layers.enableAll(); world.mirrors = null;
   if (!R || R.rec.length < 2) return;
   show(null);
   $('hud').classList.add('hidden');
@@ -1490,7 +1988,9 @@ function updateReplay(dt) {
   if (RP.track.cones.length && RP.playing) {
     const dtv = Math.max(1e-3, dt * RP.speed);
     _v2.set(f[0], f[1], f[2]).sub(model.root.position).divideScalar(dtv);
-    RP.track.updateCones(dtv, _v.set(f[0], f[1], f[2]), model.root.quaternion.clone().set(f[3], f[4], f[5], f[6]), _v2.clone());
+    if (_v2.length() < 140) RP.track.hitCones(_v.set(f[0], f[1], f[2]), model.root.quaternion.clone().set(f[3], f[4], f[5], f[6]), _v2.clone());
+    R.rivals.forEach((Q, r) => { const v = RP.aud?.rv[r]?.v; if (v && Q.model.root.visible) RP.track.hitCones(Q.model.root.position, Q.model.root.quaternion, v); });
+    RP.track.stepCones(dtv);
   }
   R.rivals.forEach((Q, r) => {
     const g = sampleFrames(RP.aiFrames[r], RP.t) || RP.aiFrames[r].at(-1);
@@ -1510,18 +2010,72 @@ function updateReplay(dt) {
       if (Math.random() < f[12] * sdt * 45) world.smoke.emit(p, _v2.set(0, 0, 0), f[12], 0);
     }
   }
-  updateCamera(dt, model.root.position, model.root.quaternion, RP.cam, R.tvCams, Math.abs(f[8]));
-  world.focusShadow(model.root.position);
+  updateCamera(dt, model.root.position, model.root.quaternion, RP.cam, R.tvCams, Math.abs(f[8]), undefined, undefined, null, model.hood);
+  world.focusShadow(model.root.position, world.camera); world.blur = 0;
   Object.assign(fakeCar, { rpm: f[9], throttle: f[10], skid: f[12], speed: Math.abs(f[8]), onGround: !!f[13] });
   audio.setInterior(RP.cam === 'cockpit');
-  audio.update(fakeCar, RP.playing && RP.speed >= 0.5);
-  audio.updateOthers([]);
+  // rychlosti z rozdílu snímků (auto i soupeři) – pro Dopplerův jev a motory soupeřů
+  const live = RP.playing && RP.speed >= 0.5, vel = (o, p) => { const v = o.v ||= new THREE.Vector3(); if (sdt > 1e-4 && o.p) { _v.subVectors(p, o.p).divideScalar(sdt); if (_v.length() < 140) v.lerp(_v, 0.3); } (o.p ||= new THREE.Vector3()).copy(p); return v; };
+  RP.aud ||= { me: {}, rv: R.rivals.map(() => ({})) };
+  const mv = vel(RP.aud.me, model.root.position), av = audioView(RP.cam, world.camera, model.root.position, mv);
+  audio.update(fakeCar, live, av);
+  if (live) {
+    ambienceTick(dt, RP.track, RP.t, world.camera, model.root.position, fakeCar.speed, false, av.dist != null);
+    _nr.set(1, 0, 0).applyQuaternion(world.camera.quaternion);
+    audio.updateOthers(R.rivals.map((Q, r) => {
+      const p = Q.model.root.position, a = RP.aud.rv[r], v = vel(a, p); if (!Q.model.root.visible) return null;
+      _ne.subVectors(p, world.camera.position); const dist = _ne.length(); if (dist > 130) return null; _ne.divideScalar(dist || 1);
+      // otáčky odhadem z rychlosti a převodů
+      const s = Q.car.spec, sp = v.length(); let rpm = 1000; for (const g of s.gears) { rpm = Math.max(1000, sp / Q.car.d.wheelR * g * s.final * 9.55); if (rpm < s.redline * 0.93) break; }
+      const acc = sp - (a.s ?? sp); a.s = sp; a.th = (a.th ?? 0.5) + ((acc > -0.02 && sp > 1 ? 0.9 : 0.1) - (a.th ?? 0.5)) * 0.08;
+      return { spec: s, rpm: Math.min(rpm, s.redline), throttle: a.th, speed: sp, dist, pan: _ne.dot(_nr) * 0.9, doppler: THREE.MathUtils.clamp(343 / (343 + _nv.subVectors(v, av.dist != null ? _v.set(0, 0, 0) : mv).dot(_ne)), 0.8, 1.25) };
+    }).filter(Boolean).sort((a, b) => a.dist - b.dist).slice(0, 3));
+  } else audio.updateOthers([]);
+}
+
+// ------------------------------------------------------------ kvalita grafiky
+// settings.gfx = 'auto' (podle zařízení, při pomalém vykreslování sama ubere) nebo 0–2 (Nízká / Střední / Vysoká)
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+let gfxLevel = 0;
+function applyGfx() {
+  if (![0, 1, 2].includes(settings.gfx)) settings.gfx = 'auto';
+  gfxLevel = settings.gfx === 'auto' ? Math.min(TOUCH ? 0 : 2, settings.gfxAuto ?? 2) : settings.gfx;
+  world.dprScale = 1;
+  world.setQuality(gfxLevel);
+  document.querySelectorAll('.gfxBtn').forEach(b => { b.textContent = '✨ Grafika: ' + (settings.gfx === 'auto' ? `Auto (${QUALITY[gfxLevel].name.toLowerCase()})` : QUALITY[gfxLevel].name); });
+}
+document.querySelectorAll('.gfxBtn').forEach(b => b.onclick = () => {
+  const list = ['auto', 0, 1, 2];
+  settings.gfx = list[(list.indexOf(settings.gfx) + 1) % list.length];
+  if (settings.gfx === 'auto') { delete settings.gfxAuto; gfxFixed = false; }
+  gfxTrial = null;
+  Store.saveSettings(settings); applyGfx();
+});
+// automatika: medián doby snímku za ~2 s závodu; pod ~40 snímků/s ubere kvalitu, nakonec i rozlišení. Když úbytek
+// nepomůže (prohlížeč drží 30 snímků/s kvůli baterii, brzdí procesor…), vrátí původní kvalitu a dál nezasahuje.
+const frameMs = [];
+let gfxTrial = null, gfxFixed = false;
+function watchFps(ms) {
+  if (gfxFixed || settings.gfx !== 'auto' || mode !== 'race' || !R || R.phase !== 'racing' || R.paused || R.time < 2 || document.hidden || !document.hasFocus()) { frameMs.length = 0; return; }
+  frameMs.push(ms);
+  if (frameMs.length < 130) return;
+  const med = frameMs.slice(10).sort((a, b) => a - b)[60]; frameMs.length = 0;   // první snímky po změně se nepočítají
+  if (gfxTrial) {
+    const t = gfxTrial; gfxTrial = null;
+    if (med > t.med * 0.88) { gfxFixed = true; settings.gfxAuto = t.level; applyGfx(); world.dprScale = t.dpr; world.resize(); return; }
+    settings.gfxAuto = gfxLevel; Store.saveSettings(settings);
+  }
+  if (med < 25) return;
+  const t = { med, level: gfxLevel, dpr: world.dprScale };
+  if (gfxLevel > 0) { settings.gfxAuto = gfxLevel - 1; applyGfx(); gfxTrial = t; }
+  else if (world.dprScale > 0.6) { world.dprScale -= 0.2; world.resize(); gfxTrial = t; }
 }
 
 // ------------------------------------------------------------ hlavní smyčka
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
+  watchFps(now - last);
   last = now;
   try {
     pollPads();
@@ -1546,9 +2100,11 @@ function loop(now) {
 // vlastní tratě ze složky myTracks (přes server); při prvním spuštění se do ní přesunou tratě z prohlížeče
 Store.init().then(r => {
   if (r.moved) toast(`Tratě z prohlížeče přesunuty do složky myTracks (${r.moved})`);
+  if (mode === 'net' && lobby?.host) renderLobby();
   if (mode === 'select' && !$('stepTrack').classList.contains('hidden')) renderTracks();
 });
 setTimeout(() => {
+  applyGfx();
   ensureBackdrop();
   $('loading').classList.remove('show');
   showMenu();
@@ -1556,4 +2112,4 @@ setTimeout(() => {
 }, 30);
 
 // ladicí přístup z konzole (ff = rychlé přetočení závodu)
-window.__stunts = { world, get R() { return R; }, get RP() { return RP; }, editor, BUILTIN, startRace, clone, startReplay, pollPads, audio, get mode() { return mode; }, duelAI() { if (R) R.duelAI = R.players.map(P => { const a = new Autopilot(R.track); a.reset(P.car.pos); return a; }); }, ff(sec) { for (let i = 0; i < sec * 60 && R; i++) updateRace(1 / 60); } };
+window.__stunts = { world, get R() { return R; }, get net() { return net; }, get RP() { return RP; }, editor, BUILTIN, startRace, clone, startReplay, pollPads, audio, get mode() { return mode; }, duelAI() { if (R) R.duelAI = R.players.map(P => { const a = new Autopilot(R.track); a.reset(P.car.pos); return a; }); }, ff(sec) { for (let i = 0; i < sec * 60 && R; i++) updateRace(1 / 60); } };

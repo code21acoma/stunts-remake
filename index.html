@@ -17,7 +17,7 @@
       'three/addons/': 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/',
       'three-mesh-bvh': 'https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js'
     };
-    ['main', 'defs', 'tracks', 'pieces', 'track', 'physics', 'car', 'world', 'materials', 'editor', 'ai', 'audio', 'store']
+    ['main', 'defs', 'tracks', 'pieces', 'track', 'physics', 'car', 'world', 'materials', 'editor', 'ai', 'audio', 'store', 'net', 'post', 'nature', 'ambience', 'scenery', 'cockpit']
       .forEach(function (m) { imports['./js/' + m + '.js'] = './js/' + m + '.js?v=' + v; });
     document.write('<link rel="stylesheet" id="mainCss" href="css/style.css?v=' + v + '">');
     document.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
@@ -36,8 +36,10 @@
   <div class="menu-buttons">
     <button class="btn primary" data-go="select">🏁 Sólo závod</button>
     <button class="btn primary" data-go="duel">👥 Závod pro dva</button>
+    <button class="btn primary" data-go="net">📶 Hra po síti (WiFi)</button>
     <button class="btn" data-go="editor">🛠 Editor tratí</button>
     <button class="btn" data-go="help">🎮 Ovládání</button>
+    <button class="btn gfxBtn">✨ Grafika</button>
   </div>
   <p class="foot">Inspirováno klasikou <em>Stunts</em> (Distinctive Software, 1990).</p>
 </div>
@@ -83,6 +85,41 @@
     </div>
   </div>
 </div>
+<!-- hra po síti: místnost s kódem -->
+<div id="net" class="screen panelscreen">
+  <div class="panel">
+    <h2>📶 Hra po síti <small class="muted">2–4 hráči, každý na svém zařízení</small></h2>
+    <div id="netStart">
+      <p class="muted">Jeden hráč hru založí a ostatním řekne kód. Internet je potřeba jen ke spárování zařízení – jízda pak běží přímo mezi nimi po místní síti (WiFi).</p>
+      <div class="row"><span class="lbl">Tvoje jméno:</span><input id="netName" class="inp" maxlength="14" autocomplete="off"></div>
+      <div class="netways">
+        <div class="netway"><h3>Založit hru</h3><p class="muted">Vybereš trať a spustíš závod.</p><button class="btn primary" id="netHostBtn">Založit hru</button></div>
+        <div class="netway"><h3>Připojit se</h3><p class="muted">Zadej kód od hostitele.</p><div class="row"><input id="netCode" class="inp code" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off"><button class="btn primary" id="netJoinBtn">Připojit</button></div></div>
+      </div>
+    </div>
+    <div id="netLobby" class="hidden">
+      <div class="netcode">Kód hry <b id="netCodeShow">––––</b></div>
+      <div id="netPlayers" class="netplayers"></div>
+      <div class="netcols">
+        <div>
+          <div class="row"><span class="lbl">Tvoje auto:</span><select id="netCar" class="inp"></select></div>
+          <img id="netCarImg" class="car-thumb" alt="">
+        </div>
+        <div>
+          <div id="netHostOpts">
+            <div class="row"><span class="lbl">Trať:</span><select id="netTrack" class="inp"></select></div>
+            <div class="row"><span class="lbl">Kola:</span><div class="seg" id="netLaps"><button data-l="1">1</button><button data-l="2">2</button><button data-l="3">3</button></div></div>
+            <div class="row"><span class="lbl">Soupeři:</span><div class="seg" id="netOpp"><button data-o="0">Ne</button><button data-o="1">Lehcí</button><button data-o="2">Střední</button><button data-o="3">Těžcí</button><button data-o="4">Mistři</button></div></div>
+          </div>
+          <div id="netTrackInfo" class="muted"></div>
+          <img id="netMap" class="map" alt="">
+        </div>
+      </div>
+    </div>
+    <p id="netStatus" class="netstatus"></p>
+    <div class="row end"><button class="btn" id="netBackBtn">Zpět do menu</button><button class="btn primary hidden" id="netGoBtn">Start ▶</button></div>
+  </div>
+</div>
 <!-- nápověda -->
 <div id="help" class="screen panelscreen">
   <div class="panel">
@@ -105,6 +142,7 @@
       <tr><td><b style="color:#d81f26">Hráč 1</b> (vlevo, červený)</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> jízda · <kbd>Mezerník</kbd> ruční brzda · <kbd>C</kbd> kamera · <kbd>R</kbd> návrat na trať</td></tr>
       <tr><td><b style="color:#1f5fd8">Hráč 2</b> (vpravo, modrý)</td><td>šipky jízda · <kbd>pravý Ctrl</kbd> ruční brzda · <kbd>pravý Shift</kbd> kamera · <kbd>Enter</kbd> návrat na trať</td></tr>
       <tr><td>Soupeři</td><td>volba „Soupeři: Lehcí / Střední / Těžcí / Mistři“ ve výběru trati přidá 7 počítačových jezdců (sólo i pro dva). Každý jede jiným typem auta a vyniká v něčem jiném; tempo se přizpůsobí autu hráče. Startují v předních řadách – je potřeba je předjet.</td></tr>
+      <tr><td>Hra po síti</td><td>2–4 hráči, každý na svém zařízení (počítač, mobil, tablet). Jeden hru založí a ostatním řekne čtyřmístný kód. Internet je potřeba jen ke spárování, jízda pak běží přímo po místní síti. Hostitel vybírá trať, počet kol a soupeře.</td></tr>
       <tr><td>Pravidla</td><td>vyhrává, kdo první dojede; soupeř pak má 30 s na dojetí. Při havárii nebo zničení auta hráč vypadává. Auta se mohou navzájem strkat.</td></tr>
     </table>
     <h3>Editor</h3>
@@ -170,6 +208,7 @@
     <h2>Pauza</h2>
     <button class="btn primary" id="resumeBtn">Pokračovat</button>
     <button class="btn" id="restartBtn">Restart</button>
+    <button class="btn gfxBtn">✨ Grafika</button>
     <button class="btn" id="pauseEditorBtn">Zpět do editoru</button>
     <button class="btn" id="pauseMenuBtn">Hlavní menu</button>
   </div>
@@ -246,6 +285,11 @@
     if (!box || !box.classList.contains('show')) return;
     var msg = String((e && (e.message || e.reason || e)) || 'neznámá chyba');
     var sp = box.querySelector('.spinner'); if (sp) sp.style.display = 'none';
+    if (location.protocol === 'file:') {   // otevřeno dvojklikem na index.html – prohlížeč ze souboru moduly nenačte
+      box.querySelector('p').innerHTML = 'Hru spusť souborem <b>start.bat</b> ve stejné složce.<br>'
+        + '<small style="display:block;max-width:90vw;margin:10px auto;color:#9aa3ad">Přímo otevřený soubor index.html prohlížeč spustit nedovolí. Když už start.bat běží, otevři <a style="color:#ffc43a" href="http://localhost:8123">http://localhost:8123</a>.</small>';
+      return;
+    }
     box.querySelector('p').innerHTML = 'Hru se nepodařilo spustit.<br><small style="display:block;max-width:90vw;margin:10px auto;color:#ffb4a8;word-break:break-word"></small>'
       + '<small style="display:block;color:#9aa3ad;max-width:90vw;margin:0 auto;word-break:break-word">' + navigator.userAgent.replace(/</g, '') + '</small>';
     box.querySelector('p small').textContent = msg;

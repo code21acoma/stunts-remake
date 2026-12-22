@@ -261,3 +261,36 @@ kbd { background: #2b3446; border: 1px solid #45516a; border-bottom-width: 3px; 
 .btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
 #edUndo, #edRedo { font-size: 18px; min-width: 38px; padding-left: 8px; padding-right: 8px; }
 
+
+/* hra po síti */
+.inp { background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 16px; min-width: 0; }
+.inp:focus { outline: none; border-color: var(--accent2); }
+select.inp { cursor: pointer; max-width: 100%; }
+select.inp option, select.inp optgroup { background: #1c222e; color: var(--text); }
+.inp.code { width: 6.5em; text-align: center; font-family: 'Russo One'; font-size: 22px; letter-spacing: 6px; padding: 6px 8px; }
+.netways { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+.netway { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 16px; }
+.netway h3 { margin: 12px 0 2px; }
+.netway p { margin: 0 0 12px; font-size: 14px; }
+.netcode { font-size: 15px; color: var(--muted); text-align: center; margin-bottom: 12px; }
+.netcode b { display: block; font-family: 'Russo One'; font-weight: 400; font-size: 46px; letter-spacing: 12px; color: var(--accent2); line-height: 1.1; }
+.netplayers { display: grid; gap: 6px; margin-bottom: 14px; }
+.netplayers div { display: flex; gap: 10px; align-items: center; background: var(--bg2); border-radius: 8px; padding: 7px 12px; }
+.netplayers i { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.netplayers span { color: var(--muted); margin-left: auto; font-size: 14px; }
+.netplayers .empty { color: var(--muted); background: transparent; border: 1px dashed var(--line); }
+.netcols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+.netcols .row { margin-bottom: 10px; }
+#netCarImg { width: 100%; max-width: 260px; border-radius: 10px; display: block; }
+#netMap { width: 150px; height: 150px; border-radius: 10px; display: block; margin-top: 8px; }
+#netTrackInfo { margin: 0 0 6px; }
+.netstatus { color: var(--accent2); min-height: 1.3em; margin: 14px 0 0; }
+.netstatus.bad { color: var(--bad); }
+.netlabel { font-weight: 800; }
+@media (max-width: 640px) {
+  .netways, .netcols { grid-template-columns: 1fr; }
+  .netcode b { font-size: 38px; }
+  #net h2 small { display: block; font-size: 14px; margin-top: 4px; }
+  #netCarImg { max-width: 200px; }
+  #net .panel { padding: 18px 16px; }
+}

@@ -27,7 +27,7 @@ const coneGeo = (() => {
 const coneMat = new THREE.MeshStandardMaterial({ color: 0xff6a13, roughness: 0.55 });
 const coneBandGeo = new THREE.CylinderGeometry(0.155, 0.2, 0.14, 16, 1, true).translate(0, 0.5, 0);
 const coneBandMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, side: THREE.DoubleSide });
-const _cl = new THREE.Vector3(), _cq = new THREE.Quaternion(), _hd = new THREE.Vector3(), _hv = new THREE.Vector3();
+const _cl = new THREE.Vector3(), _cq = new THREE.Quaternion(), _hd = new THREE.Vector3(), _hv = new THREE.Vector3(); const _cv = new THREE.Vector3(), _cr = new THREE.Quaternion();
 // bedna, demoliční koule, lopatky ventilátoru (sdílené geometrie)
 const crateGeo = new THREE.BoxGeometry(CRATE, CRATE, CRATE);
 const chainGeo = new THREE.CylinderGeometry(0.1, 0.1, PENDULUM.len - PENDULUM.r, 6).translate(0, -(PENDULUM.len - PENDULUM.r) / 2, 0);
@@ -189,47 +189,88 @@ export class Track {
 
   resetCones() {
     for (const k of this.cones) {
-      k.knocked = k.rest = false; k.vel.set(0, 0, 0); k.mesh.position.copy(k.home);
+      k.knocked = k.rest = k.over = false; k.fall = k.still = k.cool = 0; k.vel.set(0, 0, 0); k.mesh.position.copy(k.home);
       k.mesh.quaternion.identity(); if (k.rot0) k.mesh.rotation.y = k.rot0;
     }
   }
 
-  // Vrací váhu právě poražených objektů. pos/quat = poloha auta, vel = jeho rychlost, hx/hz = polovina šířky/délky.
-  updateCones(dt, pos, quat, vel, hx = 1.1, hz = 2.4) {
-    let hits = 0;
+  // Náraz jednoho auta do beden a kuželů. Vrací váhu právě poražených objektů. Pohyb počítá stepCones – jednou za snímek,
+  // ne za každé auto (jinak by bedny s osmi auty létaly osmkrát rychleji).
+  hitCones(pos, quat, vel, hx = 1.1, hz = 2.4) {
+    let hits = 0; const sp = vel.length(), rnd = Math.random;
     _cq.copy(quat).invert();
     for (const k of this.cones) {
-      if (!k.knocked) {
-        // bedna bez opory spadne
-        if (k.below && k.below.some(o => o.knocked)) {
-          k.knocked = true; k.vel.set((Math.random() - 0.5) * 2, 0, (Math.random() - 0.5) * 2); k.spin.set(Math.random() * 4 - 2, 0, Math.random() * 4 - 2);
-          continue;
-        }
-        if (Math.abs(k.home.x - pos.x) > 5 || Math.abs(k.home.z - pos.z) > 5) continue;
-        _cl.copy(k.home).sub(pos).applyQuaternion(_cq);
-        if (Math.abs(_cl.x) < hx + k.r && Math.abs(_cl.z) < hz + k.r && Math.abs(_cl.y) < 1.6 + k.r) {
-          k.knocked = true; hits += k.w;
-          const sp = vel.length();
-          k.vel.copy(vel).multiplyScalar(k.cone ? 1.15 : 0.9).add(new THREE.Vector3((Math.random() - 0.5) * 4, 2.5 + sp * (k.cone ? 0.12 : 0.18), (Math.random() - 0.5) * 4));
-          k.spin.set(Math.random() * 12 - 6, Math.random() * 8 - 4, Math.random() * 12 - 6);
-        }
-      } else if (!k.rest) {
-        k.vel.y -= 9.81 * dt;
-        k.mesh.position.addScaledVector(k.vel, dt);
-        k.mesh.rotation.x += k.spin.x * dt; k.mesh.rotation.y += k.spin.y * dt; k.mesh.rotation.z += k.spin.z * dt;
-        // mimo silnici dopadne na trávu
-        const floor = this.tileAt(k.mesh.position.x, k.mesh.position.z) === k.tile ? k.floor : (k.cone ? 0.05 : CRATE / 2);
-        if (k.mesh.position.y < floor) {
-          k.mesh.position.y = floor;
-          k.vel.y = Math.abs(k.vel.y) * 0.3; k.vel.x *= 0.6; k.vel.z *= 0.6; k.spin.multiplyScalar(0.5);
-          if (k.vel.length() < 0.8) {
-            k.rest = true;
-            if (k.cone) k.mesh.rotation.set(Math.PI / 2, k.mesh.rotation.y, 0);
-            else k.mesh.rotation.set(Math.round(k.mesh.rotation.x / (Math.PI / 2)) * Math.PI / 2, k.mesh.rotation.y, Math.round(k.mesh.rotation.z / (Math.PI / 2)) * Math.PI / 2);
+      const at = k.knocked ? k.mesh.position : k.home;
+      if (Math.abs(at.x - pos.x) > 5 || Math.abs(at.z - pos.z) > 5) continue;
+      if (k.knocked && (sp < 2 || (k.cool || 0) > 0)) continue;
+      _cl.copy(at).sub(pos).applyQuaternion(_cq);
+      if (Math.abs(_cl.x) > hx + k.r || Math.abs(_cl.z) > hz + k.r || Math.abs(_cl.y) > 1.6 + k.r) continue;
+      // odlet ve směru jízdy; co auto trefí krajem, letí víc do strany, horní řady dostanou jen část rychlosti
+      const side = THREE.MathUtils.clamp(_cl.x / (hx + k.r), -1, 1), high = THREE.MathUtils.clamp(_cl.y / 2.2, 0, 1);
+      const push = (k.cone ? 1.05 : 0.86 - 0.28 * high) * (0.9 + 0.2 * rnd());
+      _cv.set(side * (1 + sp * 0.16), 0, 0).applyQuaternion(quat).addScaledVector(vel, push);
+      _cv.y = Math.max(0, vel.y) + 1.2 + sp * (k.cone ? 0.1 : 0.09 + 0.07 * rnd());
+      if (k.knocked) { if (k.vel.dot(vel) / sp > sp * 0.8) continue; k.vel.lerp(_cv, 0.8); k.vel.y = Math.min(k.vel.y, 2.5); }   // ležící bednu auto odstrčí
+      else { k.vel.copy(_cv); hits += k.w; }
+      k.knocked = true; k.rest = false; k.still = 0; k.cool = 0.25;
+      // otáčení odpovídá převalování ve směru letu
+      const w = Math.min(9, sp * 0.3); k.spin.set(k.vel.z, 0, -k.vel.x).normalize().multiplyScalar(w * (0.5 + 0.6 * rnd())); k.spin.x += rnd() * 2 - 1; k.spin.y += (rnd() * 2 - 1) * w * 0.4 + side; k.spin.z += rnd() * 2 - 1;
+    }
+    return hits;
+  }
+  // pohyb poražených objektů o dt (pevné krátké kroky, aby byl let plynulý při každé snímkové frekvenci)
+  stepCones(dt) {
+    if (!(dt > 0)) return;
+    const n = Math.max(1, Math.ceil(Math.min(dt, 0.1) * 120)), h = Math.min(dt, 0.1) / n, half = CRATE / 2;
+    for (const k of this.cones) {
+      if (!k.knocked) {   // bedna bez opory spadne
+        if (k.below?.length && k.below.every(o => o.knocked) || k.below && k.below.some(o => o.knocked) && (k.fall = (k.fall || 0) + dt) > 0.12) { k.knocked = true; k.still = 0; k.vel.set(Math.random() - 0.5, 0, Math.random() - 0.5); k.spin.set(Math.random() * 2 - 1, 0, Math.random() * 2 - 1); }
+        continue;
+      }
+      k.cool = Math.max(0, (k.cool || 0) - dt);
+      if (k.rest) continue;
+      const p = k.mesh.position, q = k.mesh.quaternion;
+      for (let s = 0; s < n; s++) {
+        k.vel.multiplyScalar(1 - 0.18 * h); k.vel.y -= 9.81 * h; p.addScaledVector(k.vel, h);
+        const w = k.spin.length(); if (w > 1e-4) q.premultiply(_cq.setFromAxisAngle(_cv.copy(k.spin).divideScalar(w), w * h)).normalize();
+        // výška středu nad zemí podle natočení (nakloněná bedna stojí na hraně); na stejné úrovni trati drží výška vozovky
+        const t = this.tileAt(p.x, p.z), ground = t && (t === k.tile || (t.e || 0) === (k.tile.e || 0) && PIECES[t.type].cat !== 'deco') ? k.floor - (k.cone ? 0.05 : half) : 0;
+        _cl.set(0, 1, 0).applyQuaternion(_cr.copy(q).invert());   // svislice v souřadnicích objektu
+        const ext = k.cone ? 0.03 + 0.27 * Math.sqrt(Math.max(0, 1 - _cl.y * _cl.y)) : half * (Math.abs(_cl.x) + Math.abs(_cl.y) + Math.abs(_cl.z));
+        // svodidla po stranách dílku: co letí nízko, odrazí se; co přeletí, dopadne za ně
+        if (t === k.tile && !k.over) {
+          const a = (t.rot || 0) * Math.PI / 2, ax = Math.cos(a), az = Math.sin(a), cc = this._cc ||= new THREE.Vector3(); cc.copy(cellCenter(t.x, t.y));
+          const L = (p.x - cc.x) * ax + (p.z - cc.z) * az, lim = 5.5 - (k.cone ? 0.2 : half), S = Math.sign(L);
+          if (Math.abs(L) > lim) {
+            if (p.y - ext - ground > 0.75) k.over = true;
+            else { const d = lim * S - L; p.x += ax * d; p.z += az * d; const vl = k.vel.x * ax + k.vel.z * az; if (vl * S > 0) { k.vel.x -= ax * vl * 1.35; k.vel.z -= az * vl * 1.35; k.spin.y += vl * 0.3; } }
           }
+        }
+        if (p.y > ground + ext) continue;
+        p.y += (ground + ext - p.y) * 0.5;   // vytlačit měkce, ať neposkočí
+        if (k.vel.y < -1.2) { k.vel.y *= -0.32; k.vel.x *= 0.82; k.vel.z *= 0.82; k.spin.multiplyScalar(0.7); } else k.vel.y = Math.max(0, k.vel.y);
+        // tření o zem: rovnoměrné zpomalování, převalování se přizpůsobí rychlosti
+        const v = Math.hypot(k.vel.x, k.vel.z), f = Math.max(0, 1 - (k.cone ? 6.5 : 10) * h / Math.max(v, 1e-3)); k.vel.x *= f; k.vel.z *= f;
+        _cv.set(k.vel.z, 0, -k.vel.x).multiplyScalar(v > 3 ? 0.9 : 0.35); k.spin.lerp(_cv, Math.min(1, 7 * h));
+        if (v < 2.2) {   // dosedne na nejbližší stěnu (kužel na bok)
+          if (k.cone) { _cv.set(0, 1, 0).applyQuaternion(q); _cl.set(_cv.x, 0, _cv.z); if (_cl.lengthSq() < 1e-3) _cl.set(1, 0, 0); _cq.setFromUnitVectors(_cv, _cl.normalize()); }
+          else { const a = [Math.abs(_cl.x), Math.abs(_cl.y), Math.abs(_cl.z)], m = a.indexOf(Math.max(...a)), sg = Math.sign([_cl.x, _cl.y, _cl.z][m]) || 1; _cv.set(m === 0 ? sg : 0, m === 1 ? sg : 0, m === 2 ? sg : 0).applyQuaternion(q); _cq.setFromUnitVectors(_cv, _cl.set(0, 1, 0)); }
+          q.premultiply(_cr.identity().slerp(_cq, Math.min(1, 9 * h))).normalize(); k.spin.multiplyScalar(1 - Math.min(1, 8 * h));
+          if (v < 0.15 && Math.abs(_cq.w) > 0.9999 && (k.still = (k.still || 0) + h) > 0.15) { k.rest = true; break; }
         }
       }
     }
+    // bedny se vzájemně odstrkují, aby se neprolínaly
+    for (let a = 0; a < this.cones.length; a++) { const A = this.cones[a]; if (!A.knocked || A.cone) continue;
+      for (let b = 0; b < this.cones.length; b++) { const B = this.cones[b]; if (a === b || B.cone || (B.knocked && b < a) || A.rest && (B.rest || !B.knocked)) continue;
+        _cl.subVectors(A.mesh.position, B.mesh.position); const d = _cl.length(), min = CRATE * 0.98; if (d >= min || d < 1e-3) continue;
+        _cl.divideScalar(d); const dep = (min - d) * 0.25; if (!A.rest) A.mesh.position.addScaledVector(_cl, dep); if (B.knocked && !B.rest) B.mesh.position.addScaledVector(_cl, -dep);
+        const vn = _cv.subVectors(A.vel, B.vel).dot(_cl); if (vn < 0) { A.vel.addScaledVector(_cl, -vn * 0.5); if (B.knocked) { B.vel.addScaledVector(_cl, vn * 0.5); if (vn < -1.5) { B.rest = false; B.still = 0; } } }
+      } }
+  }
+  // náraz jediného auta i pohyb najednou (vývojářské testy)
+  updateCones(dt, pos, quat, vel) {
+    const hits = this.hitCones(pos, quat, vel); this.stepCones(dt);
     return hits;
   }
 

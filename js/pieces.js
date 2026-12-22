@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { T, H, PIECES, DELTA, PIPE_OBST, PENDULUM, WIND, OIL, SIDE_RAMP, TRAMPOLINE, CRUSHER, SPINNER, HAMMER, TRAIN, BOLLARDS, ROAD_HALF as RH } from './defs.js';
 import { rng } from './tracks.js';
+import { grove, village, grandstand, riverBanks, lakeside, billboardFrame } from './scenery.js';
 
 export const ROAD_LIFT = 0.1;       // silnice je lehce nad trávou
 const TH = 0.6;                     // tloušťka mostovky
@@ -329,24 +330,6 @@ function pillars(b, path, len, base, spacing = 13, keep = null) {
     const yaw = Math.atan2(f.t.x, f.t.z);
     b.cyl('concrete', 0.55, 0.7, top, f.p.x, top / 2, f.p.z, 14);
     b.box('concrete', 8.5, 0.7, 1.4, f.p.x, top - 0.35, f.p.z, yaw);
-  }
-}
-
-function tree(b, r, x, z) {
-  const h = 2 + r() * 1.5, s = 0.8 + r() * 0.6;
-  b.cyl('bark', 0.18 * s, 0.3 * s, h, x, h / 2, z, 7);
-  if (r() < 0.55) {
-    for (let k = 0; k < 3; k++) {
-      const g = new THREE.ConeGeometry((2.6 - k * 0.6) * s, 3.2 * s, 8);
-      g.translate(x, h + (k * 1.5 + 1.2) * s, z);
-      b.add(k % 2 ? 'leaves' : 'leaves2', g, false);
-    }
-  } else {
-    for (let k = 0; k < 3; k++) {
-      const g = new THREE.IcosahedronGeometry((1.7 + r() * 0.8) * s, 0);
-      g.translate(x + (r() - 0.5) * 1.6 * s, h + (1 + r() * 1.4) * s, z + (r() - 0.5) * 1.6 * s);
-      b.add(k % 2 ? 'leaves' : 'leaves2', g, false);
-    }
   }
 }
 
@@ -860,14 +843,14 @@ export function buildPiece(tile, ctx = {}) {
       // přejezd: koleje napříč, pražce, kůlny (vlak z nich vyjíždí), výstražné kříže; vlak, závory a světla hýbe Track
       road(b, P.f, P.len, base, { curbs: false }); guardRails(b, P, base, [[(20 - 3.2) / 40, (20 + 3.2) / 40]]);   // mezera pro vlak
       for (const z of [-0.72, 0.72]) b.box('metal', 40, 0.14, 0.12, 0, base + 0.07, z, 0, false);
-      for (let x = -19; x <= 19; x += 1.2) if (Math.abs(x) > 5.6) b.box('bark', 0.25, 0.12, 2.4, x, 0.06, 0, 0, false);
+      for (let x = -19; x <= 19; x += 1.2) if (Math.abs(x) > 5.6) b.box('timber', 0.25, 0.12, 2.4, x, 0.06, 0, 0, false);
       const plank = new THREE.PlaneGeometry(10, 2.6).rotateX(-Math.PI / 2); plank.translate(0, base + 0.03, 0); b.add('dark', plank, false);
       for (const s of [-1, 1]) {
         // kůlna (otevřená k silnici)
         const cx = s * 17;
-        b.box('wall', 6, 0.4, 5.4, cx, 5.4, 0);                      // střecha
+        b.box('shed', 6, 0.4, 5.4, cx, 5.4, 0);                      // střecha
         b.box('roof', 6.4, 0.3, 6, cx, 5.75, 0, 0, false);
-        for (const z of [-2.5, 2.5]) b.box('wall', 6, 5.2, 0.4, cx, 2.6, z);
+        for (const z of [-2.5, 2.5]) b.box('shed', 6, 5.2, 0.4, cx, 2.6, z);
         b.box('dark', 0.1, 5.2, 4.6, s * 20, 2.6, 0, 0, false);      // tmavá zadní stěna (vlak "mizí")
         // výstražný kříž na sloupku vpravo u každého vjezdu (světla a závoru přidává Track)
         const px = s * 6.4, z = s * 5.2;
@@ -957,6 +940,7 @@ export function buildPiece(tile, ctx = {}) {
         const g = new THREE.PlaneGeometry(40, 3); g.rotateX(-Math.PI / 2); g.translate(0, 0.04, s * 12.3);
         b.add('sand', g, false);
       }
+      { const r = rng(tile.x * 57 + tile.y * 131 + 5); riverBanks(b, r, (s, t) => [-19 + 38 * t, s * (11.3 + r() * 1.6)]); }
       break;
     }
     case 'riverCurve': {
@@ -965,6 +949,7 @@ export function buildPiece(tile, ctx = {}) {
       ring(9, 31, 'water', 0.06);
       ring(31, 34, 'sand', 0.04);
       ring(6, 9, 'sand', 0.04);
+      { const r = rng(tile.x * 57 + tile.y * 131 + 5); riverBanks(b, r, (s, t) => { const a = 0.06 + t * 1.45, q = s > 0 ? 31.6 + r() * 1.6 : 7 + r() * 1.6; return [-20 + Math.cos(a) * q, 20 - Math.sin(a) * q]; }); }
       break;
     }
     case 'ramp':
@@ -1053,30 +1038,12 @@ export function buildPiece(tile, ctx = {}) {
       break;
     case 'trees': {
       const r = rng(tile.seed || (tile.x * 73 + tile.y * 151));
-      const n = 3 + Math.floor(r() * 5);
-      for (let i = 0; i < n; i++) tree(b, r, (r() - 0.5) * 32, (r() - 0.5) * 32);
+      grove(b, r);
       break;
     }
     case 'house': {
       const r = rng(tile.seed || (tile.x * 91 + tile.y * 37));
-      const n = 1 + Math.floor(r() * 2);
-      for (let i = 0; i < n; i++) {
-        const w = 7 + r() * 4, d = 8 + r() * 4, h = 4 + r() * 3;
-        const x = n === 1 ? 0 : (i ? 8 : -8), z = (r() - 0.5) * 10;
-        b.box('wall', w, h, d, x, h / 2, z);
-        const roof = new THREE.BufferGeometry();
-        const rh = 3, hw = w / 2 + 0.4, hd = d / 2 + 0.4;
-        const pts = [[-hw, h, -hd], [hw, h, -hd], [0, h + rh, -hd], [-hw, h, hd], [hw, h, hd], [0, h + rh, hd]];
-        const tri = [0, 2, 1, 3, 4, 5, 0, 3, 5, 0, 5, 2, 1, 2, 5, 1, 5, 4, 0, 1, 4, 0, 4, 3];
-        const pos = [], uv = [];
-        for (const i of tri) { pos.push(pts[i][0] + x, pts[i][1], pts[i][2] + z); uv.push(pts[i][2] / 3, (pts[i][1] + pts[i][0]) / 3); }
-        roof.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        roof.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-        const ng = roof.index ? roof : (() => { roof.setIndex([...Array(tri.length).keys()]); return roof; })();
-        ng.computeVertexNormals();
-        b.add('roof', ng, true);
-      }
-      for (let i = 0; i < 3; i++) tree(b, r, (r() - 0.5) * 34, 14 + r() * 4);
+      village(b, r, tile);
       break;
     }
     case 'lake': {
@@ -1084,6 +1051,7 @@ export function buildPiece(tile, ctx = {}) {
       b.add('water', g, false);
       const s = new THREE.RingGeometry(16.5, 19, 40); s.rotateX(-Math.PI / 2); s.translate(0, 0.05, 0);
       b.add('sand', s, false);
+      lakeside(b, rng(tile.x * 41 + tile.y * 113 + 7));
       break;
     }
     case 'wall': { // zeď: ramena ke středům stran, kde je sousední zeď (maska ve světových stranách)
@@ -1093,16 +1061,21 @@ export function buildPiece(tile, ctx = {}) {
       if (arms.length === 0) arms.push(0, 2);                 // samostatná zeď – přes celé pole podle otočení
       else if (arms.length === 1) arms.push((arms[0] + 2) % 4); // konec řady – dotáhnout přes celé pole
       const WH = 1.8, WT = 0.9;
+      // zdivo: textura kamenů v metrech, aby se neroztahovala
+      const masonry = (w, h, d, x, y, z) => { const g = new THREE.BoxGeometry(w, h, d), u = g.attributes.uv, n = g.attributes.normal; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * (Math.abs(n.getX(i)) > 0.5 ? d : w) / 2.4, u.getY(i) * (Math.abs(n.getY(i)) > 0.5 ? d : h) / 2.4); g.translate(x, y, z); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(u.count * 3).fill(1), 3)); b.add('stone', g, true); };
       for (const s of arms) {
         const [dx, dz] = DELTA[s], along = s % 2 === 0;
-        b.box('concrete', along ? WT : 20, WH, along ? 20 : WT, dx * 10, WH / 2, dz * 10);
-        b.box('hazard', along ? WT + 0.12 : 20, 0.3, along ? 20 : WT + 0.12, dx * 10, WH + 0.15, dz * 10);
+        masonry(along ? WT : 20, WH, along ? 20 : WT, dx * 10, WH / 2, dz * 10);
+        b.box('concrete', along ? WT + 0.24 : 20, 0.18, along ? 20 : WT + 0.24, dx * 10, WH + 0.09, dz * 10);
+        for (const q of [10, 19.55]) masonry(WT + 0.26, WH + 0.35, WT + 0.26, dx * q, (WH + 0.35) / 2, dz * q);
       }
-      b.box('concrete', WT + 0.3, WH + 0.5, WT + 0.3, 0, (WH + 0.5) / 2, 0);
+      masonry(WT + 0.4, WH + 0.6, WT + 0.4, 0, (WH + 0.6) / 2, 0);
+      b.box('concrete', WT + 0.7, 0.16, WT + 0.7, 0, WH + 0.68, 0);
       break;
     }
     case 'billboard': { // reklamní tabule s vlastním textem, čelem k +z (text i ze zadní strany)
       for (const x of [-6, 6]) b.cyl('metal', 0.3, 0.35, 9.4, x, 4.7, 0, 10);
+      billboardFrame(b);
       b.box('dark', 16.6, 6.6, 1.0, 0, 6.3, 0);
       const mat = billboardMat(tile.text);
       for (const s of [1, -1]) {
@@ -1112,11 +1085,7 @@ export function buildPiece(tile, ctx = {}) {
       break;
     }
     case 'stand': { // tribuna čelem k +z (k jižní hraně dlaždice)
-      for (let k = 0; k < 5; k++) { const h = 1 + k * 1.1; b.box('concrete', 34, h, 2.2, 0, h / 2, 10 - k * 2.2); }
-      b.quad('crowd', [[-17, 1.1, 11.1], [17, 1.1, 11.1], [17, 5.5, 0.1], [-17, 5.5, 0.1]], 5, 1);
-      for (const x of [-16.5, 16.5]) for (const z of [-0.6, 11.5]) b.box('metal', 0.4, 11, 0.4, x, 5.5, z);
-      const roof = new THREE.BoxGeometry(35, 0.3, 14); roof.rotateX(0.1); roof.translate(0, 11.2, 5.5);
-      b.add('metal', roof, false);
+      grandstand(b, rng(tile.x * 67 + tile.y * 29 + 11));
       break;
     }
   }

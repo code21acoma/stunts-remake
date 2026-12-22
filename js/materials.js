@@ -1,5 +1,6 @@
 // Procedurální textury (canvas) a sdílené materiály.
 import * as THREE from 'three';
+import { weathered, grainNormals, waterMaterial, leafMaterial, peopleMaterial } from './nature.js';
 
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -132,7 +133,7 @@ export function makeMaterials(renderer) {
       g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 5 + Math.random() * 25, 0, 7); g.fill();
     }
   });
-  const barkC = canvas(64, 128, (g, w, h) => { noise(g, w, h, '#5a3d27', 0.3, 3000, 2); });
+  const barkC = canvas(64, 128, (g, w, h) => { noise(g, w, h, '#d8d4cc', 0.3, 2500, 2); for (let i = 0; i < 150; i++) { g.fillStyle = `rgba(30,22,16,${0.15 + Math.random() * 0.35})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 6 + Math.random() * 26); } });
   const windowC = canvas(128, 128, (g, w, h) => {
     noise(g, w, h, '#e9e2d0', 0.08, 2000, 2);
     for (let y = 16; y < h; y += 56) for (let x = 14; x < w; x += 58) {
@@ -143,6 +144,29 @@ export function makeMaterials(renderer) {
     g.fillStyle = '#8f3524'; g.fillRect(0, 0, w, h);
     g.fillStyle = 'rgba(0,0,0,0.25)'; for (let y = 0; y < h; y += 12) g.fillRect(0, y, w, 2);
     for (let y = 0; y < h; y += 12) for (let x = (y / 12 % 2) * 8; x < w; x += 16) g.fillRect(x, y, 2, 12);
+  });
+  // střešní tašky: řady s obloukovým okrajem a stínem (barvu dávají vrcholy), 8 řad na dlaždici
+  const tilesC = canvas(256, 256, (g, w, h) => {
+    g.fillStyle = '#6a6a6a'; g.fillRect(0, 0, w, h); const S = 32;
+    for (let y = -1; y < 9; y++) for (let x = -1; x < 9; x++) {
+      const v = 190 + Math.random() * 60 | 0, X = x * S + (y % 2 ? S / 2 : 0), Y = y * S, gr = g.createLinearGradient(0, Y, 0, Y + S); gr.addColorStop(0, `rgb(${v * 0.6 | 0},${v * 0.6 | 0},${v * 0.6 | 0})`); gr.addColorStop(0.35, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v},${v},${v})`);
+      g.fillStyle = gr; g.beginPath(); g.moveTo(X + 1, Y); g.lineTo(X + S - 1, Y); g.lineTo(X + S - 1, Y + S * 0.72); g.quadraticCurveTo(X + S / 2, Y + S * 1.12, X + 1, Y + S * 0.72); g.fill();
+    }
+  });
+  // svislá prkna s letokruhy
+  const planksC = canvas(256, 256, (g, w, h) => {
+    for (let x = 0; x < w; x += 32) {
+      const v = 190 + Math.random() * 60 | 0; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 32, h);
+      for (let k = 0; k < 14; k++) { g.fillStyle = `rgba(40,25,10,${0.05 + Math.random() * 0.12})`; g.fillRect(x + Math.random() * 30, 0, 1 + Math.random() * 1.5, h); }
+      if (Math.random() < 0.7) { g.fillStyle = 'rgba(40,25,10,0.35)'; g.beginPath(); g.ellipse(x + 8 + Math.random() * 16, Math.random() * h, 2.5, 5, 0, 0, 7); g.fill(); }
+      g.fillStyle = 'rgba(15,8,3,0.75)'; g.fillRect(x, 0, 2.5, h);
+    }
+  });
+  // zdivo z lomového kamene
+  const stoneC = canvas(512, 512, (g, w, h) => {
+    g.fillStyle = '#6f6a60'; g.fillRect(0, 0, w, h); const rows = 8, rh = h / rows;
+    for (let y = 0; y < rows; y++) { let x = -(y % 2) * 40; while (x < w) { const bw = 52 + Math.random() * 58, v = 118 + Math.random() * 66, t = Math.random() * 16; for (const dx of [0, w, -w]) { g.fillStyle = `rgb(${v + t | 0},${v + t * 0.5 | 0},${v - 10 | 0})`; g.beginPath(); g.roundRect(x + dx + 3, y * rh + 3, bw - 6, rh - 6, 9); g.fill(); g.fillStyle = 'rgba(255,255,255,0.13)'; g.fillRect(x + dx + 9, y * rh + 5, bw - 18, 4); g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(x + dx + 9, y * rh + rh - 11, bw - 18, 5); } x += bw; } }
+    for (let i = 0; i < 9000; i++) { const v = Math.random() - 0.5; g.fillStyle = v > 0 ? `rgba(255,255,255,${v * 0.22})` : `rgba(0,0,0,${-v * 0.3})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
   });
   const crowdC = canvas(256, 128, (g, w, h) => {
     g.fillStyle = '#39414d'; g.fillRect(0, 0, w, h);
@@ -157,8 +181,8 @@ export function makeMaterials(renderer) {
   const boostT = tex(boostC, [1, 6], aniso);
   const streakT = tex(streakC, [2, 3], aniso);   // proudění větru (posouvá se – viz main.js)   // šipky urychlovače (posouvají se – viz main.js)
   const M = {
-    asphalt: std({ map: tex(asphaltC, [1, 1], aniso), roughness: 0.92, metalness: 0 }),
-    concrete: std({ map: tex(concreteC, [1, 1], aniso), roughness: 0.85 }),
+    asphalt: weathered(std({ color: 0xfff8f0, map: tex(asphaltC, [1, 1], aniso), normalMap: grainNormals(1.0, [6, 5]), roughness: 0.88, metalness: 0 })),
+    concrete: weathered(std({ map: tex(concreteC, [1, 1], aniso), roughness: 0.85 }), 0.6),
     dark: std({ map: tex(darkC, [1, 1], aniso), roughness: 0.9 }),
     curb: std({ map: tex(curbC, [1, 1], aniso), roughness: 0.7 }),
     barrier: std({ map: tex(barrierC, [1, 1], aniso), roughness: 0.8 }),
@@ -167,19 +191,27 @@ export function makeMaterials(renderer) {
     banner: std({ map: tex(bannerC, [1, 1], aniso), roughness: 0.6, emissive: 0x220000 }),
     grass: std({ map: tex(grassC, [1, 1], aniso), roughness: 1 }),
     sand: std({ color: 0xcdb888, roughness: 1 }),
-    water: new THREE.MeshPhysicalMaterial({ color: 0x1d5d7a, roughness: 0.05, metalness: 0.1, transmission: 0, clearcoat: 1, transparent: true, opacity: 0.88 }),
+    water: waterMaterial(),
     steel: std({ color: 0xc8322a, roughness: 0.4, metalness: 0.6 }),
     metal: std({ color: 0xb8bcc2, roughness: 0.3, metalness: 0.9 }),
     lamp: std({ color: 0xffffff, emissive: 0xfff2c8, emissiveIntensity: 3 }),
-    bark: std({ map: tex(barkC, [1, 2]), roughness: 1 }),
-    leaves: std({ color: 0x2f6b2a, roughness: 0.9, flatShading: true }),
-    leaves2: std({ color: 0x3f8a33, roughness: 0.9, flatShading: true }),
+    bark: std({ map: tex(barkC, [1, 2]), roughness: 1, vertexColors: true }),
+    timber: std({ map: tex(barkC, [1, 1]), color: 0x6e4d33, roughness: 1 }),
+    shed: std({ map: tex(planksC, [2, 1], aniso), color: 0x9a6a45, roughness: 0.9 }),
+    leaves: leafMaterial(),
+    // domy a další stavby: barva z vrcholů
+    paint: weathered(std({ roughness: 0.82, vertexColors: true }), 0.35),
+    tiles: weathered(std({ map: tex(tilesC, [1, 1], aniso), roughness: 0.75, vertexColors: true }), 0.6),
+    planks: weathered(std({ map: tex(planksC, [1, 1], aniso), roughness: 0.85, vertexColors: true }), 0.5),
+    stone: weathered(std({ map: tex(stoneC, [1, 1], aniso), roughness: 0.92, vertexColors: true }), 0.5),
+    glass: std({ color: 0x22323e, roughness: 0.06, metalness: 0.55 }),
+    people: peopleMaterial(),
     wall: std({ map: tex(windowC, [1, 1]), roughness: 0.9 }),
     roof: std({ map: tex(roofC, [1, 1]), roughness: 0.8, side: THREE.DoubleSide }),
     crowd: std({ map: tex(crowdC, [1, 1]), roughness: 0.9 }),
     rock: std({ color: 0x77736b, roughness: 1, flatShading: true }),
-    asphaltPlain: std({ map: tex(asphaltPlainC, [2, 2], aniso), roughness: 0.92 }),
-    gravel: std({ map: tex(gravelC, [1, 1], aniso), roughness: 1 }),
+    asphaltPlain: weathered(std({ color: 0xfff8f0, map: tex(asphaltPlainC, [2, 2], aniso), normalMap: grainNormals(1.0, [6, 6]), roughness: 0.88 })),
+    gravel: weathered(std({ map: tex(gravelC, [1, 1], aniso), normalMap: grainNormals(3, [3, 2.5]), roughness: 1 })),
     boost: std({ map: boostT, emissive: 0xffffff, emissiveMap: boostT, emissiveIntensity: 1.3, roughness: 0.4,
       polygonOffset: true, polygonOffsetFactor: -3 }),
     boostEdge: std({ color: 0x00c8ff, emissive: 0x00c8ff, emissiveIntensity: 2 }),
